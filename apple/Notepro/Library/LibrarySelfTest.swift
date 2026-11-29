@@ -229,6 +229,106 @@ enum LibrarySelfTest {
                   && store.meta(folder: "smithDisks2020")?.aliases.contains("smithDisks2020a") == true,
                   "a re-import does not bring a merged paper back")
 
+            print(".bib from meta.json")
+            let bibMeta = PaperMeta(
+                citekey: "nobodyDisksYoungStars2021", aliases: ["nobodyDisksYoungStars2021a"],
+                ids: PlanIDs(doi: "10.1/xyz", arxiv: nil, bibcode: nil),
+                title: "Disks around young stars in the ZQ Xyz 5 region", year: "2021",
+                bibliographic: Bibliographic(itemType: "journalArticle", fields: [
+                    "title": "Disks around young stars in the ZQ Xyz 5 region", "date": "2021-03-00 2021-03",
+                    "publicationTitle": "The Astrophysical Journal", "volume": "900", "issue": "2", "pages": "12-20",
+                    "DOI": "10.1/a_b", "extra": "tex.adsnote: test note", "language": "en",
+                ], creators: [PersonName(family: "Núñez", given: "Ana"), PersonName(family: "Doorn", given: "J. van"),
+                              PersonName(family: "Quill", given: "Ch."), PersonName(family: "Roe", given: "Carl D., II")]),
+                status: nil, version: "published", pdf: nil, added: "2021-01-01 00:00:00")
+            let bl = LibraryBib.entry(bibMeta, key: "nobodyDisksYoungStars2021a", dialect: .biblatex)
+            let bt = LibraryBib.entry(bibMeta, dialect: .bibtex)
+            check(bl.hasPrefix("@article{nobodyDisksYoungStars2021a,"), "an alias gets the entry under the alias")
+            check(bl.contains("title = {Disks around Young Stars in the {{ZQ Xyz}} 5 Region}"),
+                  "title case, with capitalised words protected (got \(bl.components(separatedBy: "\n")[1]))")
+            check(bl.contains("date = {2021-03}") && bt.contains("year = 2021") && bt.contains("month = mar"),
+                  "biblatex date; BibTeX year and month")
+            check(bl.contains("journaltitle = {The Astrophysical Journal}") && bt.contains("journal = {The Astrophysical Journal}"),
+                  "journal field per dialect")
+            check(bt.contains("pages = {12--20}") && bt.contains("number = {2}") && bt.contains("doi = {10.1/a_b}"),
+                  "page range, issue as number, DOI verbatim")
+            check(bt.contains("N{\\'u}{\\~n}ez, Ana") && bl.contains("Núñez, Ana"), "BibTeX escapes accents; biblatex keeps Unicode")
+            check(bt.contains("van Doorn, J.") && bl.contains("van Doorn, J.") && !bl.contains("family="),
+                  "a name particle stored at the end of the given name")
+            check(bt.contains("Quill, \\relax Ch.") && bt.contains("Roe, II, Carl D."), "two-letter initials and suffixes")
+            check(bt.contains("adsnote = {test note}"), "Extra lines Better BibTeX reads")
+            let (abbr, missingKeys) = LibraryService.bibNow(["nobodyDisksYoungStars2021", "notThere2020"], format: .bibtex,
+                snapshot: { var s = LibraryCatalog.Snapshot(); s.papers = [("x", bibMeta)]; s.byKey = ["nobodyDisksYoungStars2021": 0]; return s }())
+            check(abbr.contains("journal = {ApJ}") && missingKeys == ["notThere2020"], "BibTeX export abbreviates journals and reports unknown keys")
+
+            print("Adding papers")
+            check(LibraryAdd.parse("https://arxiv.org/abs/2101.01234v2") == .arxiv("2101.01234"), "arXiv abstract URL")
+            check(LibraryAdd.parse("arXiv:astro-ph/0108022") == .arxiv("astro-ph/0108022"), "old-style arXiv id")
+            check(LibraryAdd.parse("https://doi.org/10.1051/0004-6361/202000001") == .doi("10.1051/0004-6361/202000001"), "doi.org URL")
+            check(LibraryAdd.parse("https://iopscience.iop.org/article/10.3847/1538-4357/abc123/pdf") == .doi("10.3847/1538-4357/abc123"),
+                  "journal URL with a DOI in it")
+            check(LibraryAdd.parse("https://ui.adsabs.harvard.edu/abs/2020ApJ...900...12N/abstract") == .bibcode("2020ApJ...900...12N"),
+                  "ADS abstract URL")
+            check(LibraryAdd.parse("2020ApJ...900...12N") == .bibcode("2020ApJ...900...12N") && LibraryAdd.parse("hello world") == nil,
+                  "bare bibcode; words are not an identifier")
+            check(LibraryAdd.identifiers(inText: "arXiv:2101.01234v1 [astro-ph.GA] 3 Jan 2021 … doi:10.1234/xyz.")
+                  == [.arxiv("2101.01234"), .doi("10.1234/xyz")], "arXiv stamp and DOI found on a PDF page")
+            check(LibraryAdd.citekey(bibMeta, taken: []) == "nunezDisksYoungStars2021"
+                  && LibraryAdd.citekey(bibMeta, taken: ["nunezDisksYoungStars2021"]) == "nunezDisksYoungStars2021a",
+                  "citekey: author, three title words, year; a letter when taken")
+
+            var adsAsked: [String] = []
+            let adsDoc: [String: Any] = [
+                "bibcode": "2030ApJ...999....1Q", "title": ["A test paper on dust"], "author": ["Quux, A.", "Zed, B."],
+                "year": "2030", "pubdate": "2030-02-00", "pub": "The Astrophysical Journal", "volume": "999", "page": ["1"],
+                "doi": ["10.9/test"], "identifier": ["arXiv:3001.00001", "10.9/test"], "doctype": "article",
+            ]
+            let stubNet = LibraryAdd.Net(ads: { q, _, _ in adsAsked.append(q); return q.contains("10.9/test") ? [adsDoc] : [] },
+                                         get: { url, _ in (url.absoluteString.contains("arxiv.org/pdf") ? 200 : 404, onePage) })
+            let prop = try LibraryAdd.propose(.doi("10.9/test"), store: store, net: stubNet)
+            check(prop.meta.citekey == "quuxTestPaperDust2030" && prop.meta.ids.arxiv == "3001.00001"
+                  && prop.meta.bibliographic.fields["publicationTitle"] == "The Astrophysical Journal"
+                  && prop.meta.bibliographic.fields["date"] == "2030-02-00 2030-02" && prop.duplicate == nil
+                  && prop.arxivPDF?.absoluteString == "https://arxiv.org/pdf/3001.00001",
+                  "an ADS record becomes a proposal with its arXiv PDF (citekey \(prop.meta.citekey))")
+            check(store.meta(folder: prop.meta.citekey) == nil, "proposing writes nothing")
+            let newFolder = try LibraryAdd.commit(prop, store: store, net: stubNet, downloadPDF: true)
+            check(store.meta(folder: newFolder)?.pdf == "paper.pdf"
+                  && fm.fileExists(atPath: libRoot.appendingPathComponent("\(newFolder)/paper.pdf").path)
+                  && fm.fileExists(atPath: libRoot.appendingPathComponent("\(newFolder)/annotations.json").path),
+                  "adding writes the folder, meta.json and the downloaded PDF")
+            let again = try LibraryAdd.propose(.arxiv("3001.00001"), store: store,
+                                               net: LibraryAdd.Net(ads: { _, _, _ in [adsDoc] }, get: stubNet.get))
+            check(again.duplicate == newFolder, "the same paper by another identifier is found as a duplicate")
+            var threw = false
+            do { try LibraryAdd.commit(again, store: store, net: nil, downloadPDF: false) } catch { threw = true }
+            check(threw, "a duplicate with a PDF is not added again")
+            if var m = store.meta(folder: newFolder) {
+                m.pdf = nil; try store.write(m, to: libRoot.appendingPathComponent("\(newFolder)/meta.json"))
+                try fm.removeItem(at: libRoot.appendingPathComponent("\(newFolder)/paper.pdf"))
+            }
+            let dropped = libRoot.appendingPathComponent("../dropped.pdf").standardizedFileURL
+            try onePage.write(to: dropped)
+            let attach = try LibraryAdd.propose(.doi("10.9/test"), store: store, net: stubNet, pdfFile: dropped)
+            check(attach.duplicate == newFolder && !attach.duplicateHasPDF, "a dropped PDF of a paper without one is matched to it")
+            try LibraryAdd.commit(attach, store: store, net: nil, downloadPDF: false)
+            check(store.meta(folder: newFolder)?.pdf == "paper.pdf" && store.allPapers().filter { $0.meta.citekey.hasPrefix("quux") }.count == 1,
+                  "…and only its PDF is added")
+            let html = libRoot.appendingPathComponent("../notpdf.pdf").standardizedFileURL
+            try Data("<html>".utf8).write(to: html)
+            var badPDF = false
+            let fresh = LibraryAdd.Proposal(meta: prop.meta, source: "ADS", pdfFile: html)
+            do { try LibraryAdd.commit(fresh, store: store, net: nil, downloadPDF: false) } catch { badPDF = true }
+            check(badPDF, "a file that is not a PDF is refused")
+            let noADS = LibraryAdd.Net(ads: nil, get: { url, h in
+                url.host == "doi.org" && h["Accept"]?.contains("csl+json") == true
+                    ? (200, Data(#"{"type":"book","title":"A Book","author":[{"family":"Roe","given":"R."}],"issued":{"date-parts":[[2017,9,7]]},"publisher":"Press","DOI":"10.8/book"}"#.utf8))
+                    : (404, Data()) })
+            let book = try LibraryAdd.propose(.doi("10.8/book"), store: store, net: noADS)
+            check(book.source == "doi.org" && book.meta.bibliographic.itemType == "book"
+                  && book.meta.bibliographic.fields["date"] == "2017-09-07 2017-09-07" && book.meta.citekey == "roeBook2017",
+                  "without ADS, a DOI resolves through doi.org (got \(book.meta.citekey), \(book.meta.bibliographic.fields["date"] ?? ""))")
+
         } catch {
             print("  FAIL  fixture: \(error)")
             failures += 1

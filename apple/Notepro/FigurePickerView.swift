@@ -176,19 +176,37 @@ struct FigurePickerView: View {
 
     private func load() {
         loading = true
-        ZoteroService.attachments(citekey) { atts in
+        LibraryService.attachments(citekey) { atts in
             guard let pdf = atts.first(where: \.isPDF) else {
                 loading = false
-                status = LZ("這筆文獻在 Zotero 沒有 PDF 附件")
+                status = LZ("這筆文獻在論文庫沒有 PDF")
                 return
             }
-            pdfPath = URL(fileURLWithPath: pdf.path)
-            FigureExtractor.figures(pdf: URL(fileURLWithPath: pdf.path),
-                                    attachmentKey: pdf.itemKey) { figs, src in
-                figures = figs
-                source = src == "zotero-figure" ? "zotero-figure 快取" : (src == "pdffigures2" ? "pdffigures2" : "")
-                loading = false
+            let url = URL(fileURLWithPath: pdf.path)
+            pdfPath = url
+            // Regions saved in the library first (imported from zotero-figure).
+            let key = citekey
+            DispatchQueue.global(qos: .userInitiated).async {
+                let stored = pdf.itemKey.isEmpty
+                    ? FigureExtractor.fromLibrary(pdf: url, figures: LibraryCatalog.shared.figures(key)) : nil
+                DispatchQueue.main.async {
+                    if let stored {
+                        figures = stored
+                        source = LZ("論文庫")
+                        loading = false
+                    } else {
+                        extract(url, attachmentKey: pdf.itemKey)
+                    }
+                }
             }
+        }
+    }
+
+    private func extract(_ url: URL, attachmentKey: String) {
+        FigureExtractor.figures(pdf: url, attachmentKey: attachmentKey) { figs, src in
+            figures = figs
+            source = src == "zotero-figure" ? "zotero-figure 快取" : (src == "pdffigures2" ? "pdffigures2" : "")
+            loading = false
         }
     }
 

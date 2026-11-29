@@ -276,8 +276,8 @@ struct SettingsView: View {
                 .padding().tabItem { Label(LZ("片段"), systemImage: "text.cursor") }
 
             Form {
-                Toggle("啟用 Zotero 自動引用與 .bib", isOn: $zoteroEnabled)
-                Text("優先用本機 Better BibTeX（需 Zotero 開著）。下面填了 Web API 後，Zotero 沒開時會自動改用雲端。")
+                Toggle(LZ("論文庫沒有的引用改問 Zotero"), isOn: $zoteroEnabled)
+                Text(LZ("引用、.bib 和文獻筆記現在都從 Nebula 論文庫來。開著這個選項時，論文庫找不到的 citekey 會再問 Zotero（需 Zotero 開著，或填下面的 Web API）。不再用 Zotero 後可以關掉。"))
                     .font(.caption).foregroundStyle(.secondary)
                 Divider()
                 Text("Zotero Web API（離線後備）").font(.caption).bold()
@@ -286,7 +286,7 @@ struct SettingsView: View {
                 Text("申請：zotero.org/settings/keys（建新 key，勾「Allow library access」）。User ID 在同一頁。填了之後 Zotero 不用開也能搜尋/產生 .bib。")
                     .font(.caption2).foregroundStyle(.secondary)
             }
-            .padding().tabItem { Label(LZ("Zotero"), systemImage: "books.vertical") }
+            .padding().tabItem { Label(LZ("Zotero（後備）"), systemImage: "books.vertical") }
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("用自然語言描述你想要的設定，AI 會幫你套用。")
@@ -455,7 +455,7 @@ struct SnippetsEditor: View {
 
 
 /// Settings ▸ AI: the user's own writing style (learned from the vault), and
-/// the Zotero / NASA ADS tools the chat panel's AI can use.
+/// the paper library / NASA ADS tools the chat panel's AI can use.
 struct AIPersonalSettings: View {
     @AppStorage("aiUseMyStyle") private var useStyle = true
     @AppStorage("aiZoteroTools") private var zoteroTools = true
@@ -464,7 +464,6 @@ struct AIPersonalSettings: View {
     @State private var info: WritingStyle.Info?
     @State private var busy = false
     @State private var status = ""
-    @State private var zoteroUp: Bool?
 
     private var vault: URL? { WritingStyle.activeVault }
 
@@ -484,19 +483,15 @@ struct AIPersonalSettings: View {
             }
             if !status.isEmpty { Text(status).font(.caption) }
         }
-        Section(LZ("AI 工具：Zotero 與 NASA ADS")) {
-            Toggle(LZ("讓聊天面板的 AI 自己查 Zotero / ADS"), isOn: $zoteroTools)
-            Label(zoteroUp == true ? LZ("Zotero 已連線") : zoteroUp == false
-                    ? LZ("Zotero 沒有開啟 — AI 會查不到你的文獻庫") : LZ("檢查 Zotero…"),
-                  systemImage: zoteroUp == true ? "checkmark.circle" : "exclamationmark.triangle")
-                .font(.caption)
+        Section(LZ("AI 工具：論文庫與 NASA ADS")) {
+            Toggle(LZ("讓聊天面板的 AI 自己查論文庫 / ADS"), isOn: $zoteroTools)
             Label(adsToken.isEmpty ? LZ("未設定 ADS token（設定 ▸ 引用）— 搜尋 ADS 與加入論文需要") : LZ("ADS token 已設定"),
                   systemImage: adsToken.isEmpty ? "exclamationmark.triangle" : "checkmark.circle")
                 .font(.caption)
-            Text(LZ("AI 可以：搜尋你的 Zotero、讀摘要與書目、讀論文 PDF 全文、匯出 BibTeX、用 ADS / arXiv 找新文獻，以及把缺的論文加進 Zotero（每次都會先跳出視窗讓你確認）。引用時只會用你庫裡真正的 citekey。"))
+            Text(LZ("AI 可以：搜尋你的論文庫、讀摘要與書目、讀論文 PDF 全文、匯出 BibTeX、用 ADS / arXiv 找新文獻，以及把缺的論文加進論文庫（每次都會先跳出視窗讓你確認）。引用時只會用你庫裡真正的 citekey。"))
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .onAppear { load(); pingZotero() }
+        .onAppear { load() }
     }
 
     private var infoLine: String {
@@ -533,13 +528,5 @@ struct AIPersonalSettings: View {
             case .failure(let e): status = e.localizedDescription
             }
         }
-    }
-
-    private func pingZotero() {
-        guard let url = URL(string: "http://127.0.0.1:23119/connector/ping") else { return }
-        URLSession.shared.dataTask(with: url) { _, resp, _ in
-            let ok = (resp as? HTTPURLResponse)?.statusCode == 200
-            DispatchQueue.main.async { zoteroUp = ok }
-        }.resume()
     }
 }

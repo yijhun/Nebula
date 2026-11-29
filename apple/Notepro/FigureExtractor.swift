@@ -56,6 +56,42 @@ enum FigureExtractor {
         }
     }
 
+    // MARK: tier 0 — regions stored in the paper library
+
+    /// Figures from a library paper's figures.json, each region rendered to
+    /// a PNG at 3× (the plugin cache's resolution). Nil when there are none.
+    static func fromLibrary(pdf: URL, figures: [LibraryFigure]) -> [PaperFigure]? {
+        guard !figures.isEmpty, let doc = PDFDocument(url: pdf) else { return nil }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("np-libfigs-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var out: [PaperFigure] = []
+        for (i, f) in figures.enumerated() {
+            guard f.rect.count == 4, let page = doc.page(at: f.page) else { continue }
+            let rect = CGRect(x: f.rect[0], y: f.rect[1], width: f.rect[2] - f.rect[0], height: f.rect[3] - f.rect[1])
+            guard rect.width > 4, rect.height > 4 else { continue }
+            let scale: CGFloat = 3
+            let size = NSSize(width: rect.width * scale, height: rect.height * scale)
+            let img = NSImage(size: size)
+            img.lockFocus()
+            if let ctx = NSGraphicsContext.current?.cgContext {
+                ctx.setFillColor(NSColor.white.cgColor)
+                ctx.fill(CGRect(origin: .zero, size: size))
+                ctx.scaleBy(x: scale, y: scale)
+                ctx.translateBy(x: -rect.minX, y: -rect.minY)
+                page.draw(with: .mediaBox, to: ctx)
+            }
+            img.unlockFocus()
+            guard let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+                  let png = rep.representation(using: .png, properties: [:]) else { continue }
+            let url = dir.appendingPathComponent("fig-\(i).png")
+            guard (try? png.write(to: url)) != nil else { continue }
+            let kind = f.label.lowercased().hasPrefix("table") ? "table" : "figure"
+            out.append(PaperFigure(kind: kind, tag: f.label, caption: cleanCaption(f.caption), pageIndex: f.page,
+                                   image: url, rect: rect))
+        }
+        return out.isEmpty ? nil : sorted(out)
+    }
+
     // MARK: tier 1 — the zotero-figure plugin's cache
 
     /// Read `<results>/<libraryID>/<attachmentKey>/manifest.json`. The library

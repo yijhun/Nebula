@@ -142,7 +142,7 @@ struct VaultSidebar: View {
     @ViewBuilder
     private var zoteroSection: some View {
         Section(isExpanded: $secZotero) {
-            TextField("搜尋 Zotero…", text: $zoteroQuery)
+            TextField(LZ("搜尋論文庫…"), text: $zoteroQuery)
                 .textFieldStyle(.roundedBorder)
                 .font(.caption)
                 .onSubmit(searchZotero)
@@ -158,7 +158,7 @@ struct VaultSidebar: View {
                 .buttonStyle(.plain)
                 .help("點擊插入引用 @\(it.citekey)")
             }
-        } header: { Text(LZ("Zotero 文獻")) }
+        } header: { Text(LZ("論文庫")) }
     }
 
     /// The current sort mode as a human label (shown on the toolbar button).
@@ -182,7 +182,7 @@ struct VaultSidebar: View {
     }
 
     private func searchZotero() {
-        ZoteroService.search(zoteroQuery) { zoteroResults = $0 }
+        LibraryService.search(zoteroQuery) { zoteroResults = $0 }
     }
 
     private func refreshRelated() {

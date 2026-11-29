@@ -32,7 +32,7 @@ struct ShortcutsView: View {
         ]),
         ("AI / 引用", [
             ("⌘K", "AI 協助 / 續寫"), ("⌥⌘K", "AI 修復 LaTeX"),
-            ("⌘⇧K", "插入引用 Zotero"), ("⌥⇧⌘K", "在 Zotero 開啟游標引用"),
+            ("⌘⇧K", "插入引用"), ("⌥⇧⌘K", "在論文庫打開游標引用"),
             ("⌥⌘I", "AI 對話面板 Chat panel"),
         ]),
         ("預覽 Preview", [
@@ -326,7 +326,7 @@ struct LiteratureSearchView: View {
                 Picker("", selection: $source) {
                     Text("arXiv").tag("arxiv")
                     Text("NASA ADS").tag("ads")
-                    Text(LZ("Zotero 書庫")).tag("zotero")
+                    Text(LZ("論文庫")).tag("zotero")
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 300)
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -402,14 +402,14 @@ struct LiteratureSearchView: View {
         case "arxiv":
             LiteratureSearch.arxiv(q) { r in results = r; busy = false; if r.isEmpty { status = "沒有結果" } }
         case "zotero":
-            ZoteroService.search(q) { items in
+            LibraryService.search(q) { items in
                 busy = false
                 results = items.map { it in
                     Paper(title: it.title, authors: it.authors.isEmpty ? [] : [it.authors],
                           year: it.year, abstract: "", identifier: it.citekey,
                           doi: "", url: "", source: "Zotero")
                 }
-                if results.isEmpty { status = ZoteroService.enabled ? "Zotero 沒有結果（確認 Zotero 已開啟）" : "Zotero 整合已關閉" }
+                if results.isEmpty { status = LZ("論文庫沒有符合的論文") }
             }
         default:
             LiteratureSearch.ads(q) { result in
@@ -445,11 +445,11 @@ struct LiteratureSearchView: View {
         }) {
             status = "已存在，開啟現有筆記"; onOpen(existing.url); return
         }
-        busy = true; status = "從 Zotero 取得完整書目…"
-        ZoteroService.fullMeta([key]) { map in
+        busy = true; status = LZ("從論文庫取得完整書目…")
+        LibraryService.fullMeta([key]) { map in
             let m = map[key] ?? ZoteroMeta(citekey: key, title: p.title,
                                            authors: p.authors.first ?? "", year: p.year)
-            ZoteroService.exportBib([key]) { bib in
+            LibraryService.exportBib([key]) { bib in
                 busy = false
                 finishZotero(m, bibtex: bib)
             }

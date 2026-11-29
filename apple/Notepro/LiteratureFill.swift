@@ -1,6 +1,6 @@
 import Foundation
 
-/// Fills a literature note's bibliographic details from Zotero, **without
+/// Fills a literature note's bibliographic details from the paper library, **without
 /// overwriting anything already written** — empty frontmatter fields and an
 /// empty `## 摘要` only. Idempotent: safe to run again after Zotero gains more
 /// data. The note is snapshotted before every write so 版本歷史 can restore it.
@@ -12,9 +12,6 @@ enum LiteratureFill {
     static func backfill(url: URL, props: [String: String], title: String,
                          vaultRoot: URL?,
                          completion: @escaping (_ message: String, _ changed: URL?) -> Void) {
-        guard ZoteroService.enabled else {
-            DispatchQueue.main.async { completion("Zotero 整合已關閉（在設定開啟）", nil) }; return
-        }
         let cite = (props["cite"] ?? "").trimmingCharacters(in: .whitespaces)
         let doi = props["doi"] ?? ""
         let arxiv = props["arxiv"] ?? ""
@@ -32,22 +29,22 @@ enum LiteratureFill {
             HistoryStore.snapshot(root: vaultRoot, file: url, content: original)
             do {
                 try updated.write(to: url, atomically: true, encoding: .utf8)
-                completion("已從 Zotero 回填 [@\(m.citekey)]", url)
+                completion("已從論文庫回填 [@\(m.citekey)]", url)
             } catch { completion("寫入失敗：\(error.localizedDescription)", nil) }
         }
 
         func fetchThenWrite(_ key: String, orResolve: Bool) {
-            ZoteroService.fullMeta([key]) { map in
+            LibraryService.fullMeta([key]) { map in
                 if let m = map[key] { writeBack(m); return }
-                guard orResolve else { completion("Zotero 找不到 [@\(key)]", nil); return }
+                guard orResolve else { completion("論文庫找不到 [@\(key)]", nil); return }
                 resolveAndFetch()
             }
         }
 
         func resolveAndFetch() {
-            ZoteroService.resolveCitekey(doi: doi, arxiv: arxiv, title: noteTitle) { key in
+            LibraryService.resolveCitekey(doi: doi, arxiv: arxiv, title: noteTitle) { key in
                 guard let key, !key.isEmpty else {
-                    completion("Zotero 書庫裡找不到對應項目（試著先加入 Zotero）", nil); return
+                    completion("論文庫裡找不到對應項目（先把論文加入論文庫）", nil); return
                 }
                 fetchThenWrite(key, orResolve: false)
             }

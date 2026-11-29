@@ -73,7 +73,10 @@ final class ReaderSession: ObservableObject {
     private var keyToFolder: [String: String] = [:]
     func folder(forCitekey key: String) -> String? {
         if store.meta(folder: key) != nil { return key }
-        if keyToFolder.isEmpty {
+        // Built on first use and again on a miss, so a paper added since
+        // (the Add sheet, library_add) is found.
+        if keyToFolder[key] == nil {
+            keyToFolder = [:]
             for p in store.allPapers() {
                 keyToFolder[p.meta.citekey] = p.folder
                 for a in p.meta.aliases { keyToFolder[a] = p.folder }

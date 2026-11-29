@@ -30,7 +30,7 @@ const EN: Record<string, string> = {
   "失敗：": "Failed: ",
   "（請確認 Ollama 正在執行）": " (make sure Ollama is running)",
   // Cite popup
-  "插入引用 — 搜尋 Zotero (⌘⇧K)": "Insert Citation — Search Zotero (⌘⇧K)",
+  "插入引用 — 搜尋論文庫 (⌘⇧K)": "Insert Citation — Search the Library (⌘⇧K)",
   "輸入作者 / 標題 / 關鍵字…": "Type author / title / keyword…",
   "搜尋中…": "Searching…",
   "筆結果": "results",

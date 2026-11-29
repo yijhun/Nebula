@@ -6,7 +6,8 @@ extension FileEntry: Identifiable { var id: String { name } }
 /// The reader's library tab (PAPER-LIBRARY.md §6.4), like Zotero's: sources
 /// on the left (all papers, unread, projects, tags, other files), the papers
 /// in a sortable table, and the selected paper's details on the right.
-/// Double-click or Return opens a paper in a reader tab. Read-only for now.
+/// Double-click or Return opens a paper in a reader tab. "+" adds a paper by
+/// identifier or search; PDFs dropped anywhere on it are identified and added.
 struct LibraryView: View {
     @ObservedObject var index: LibraryIndex
     @ObservedObject var session: ReaderSession
@@ -14,6 +15,9 @@ struct LibraryView: View {
 
     @AppStorage("libraryTagsExpanded") private var tagsExpanded = true
     @FocusState private var searchFocused: Bool
+    @StateObject private var adder = LibraryAddModel(store: PaperLibraryStore(root: PaperLibraryStore.defaultRoot))
+    @State private var showAdd = false
+    @State private var dropTargeted = false
 
     private var current: LibrarySource { ctrl.librarySource ?? .all }
 
@@ -43,6 +47,44 @@ struct LibraryView: View {
         }
         .onAppear { index.loadIfNeeded(); focusSearchSoon() }
         .onChange(of: ctrl.focusLibrarySearch) { _, _ in focusSearchSoon() }
+        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+            loadURLs(providers) { urls in
+                guard urls.contains(where: { $0.pathExtension.lowercased() == "pdf" }) else { return }
+                adder.drop(urls); showAdd = true
+            }
+            return true
+        }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 8).stroke(Color.accentColor, lineWidth: 3).padding(4)
+                    .overlay(Text(LZ("放開以加入 PDF")).font(.title3).padding(10)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8)))
+                    .allowsHitTesting(false)
+            }
+        }
+        .sheet(isPresented: $showAdd) {
+            LibraryAddSheet(model: adder) { showAdd = false; adder.reset(); adder.queue = [] }
+        }
+        .onAppear {
+            adder.onAdded = { folder in
+                index.reload()
+                ctrl.librarySource = .all
+                ctrl.librarySelection = [folder]
+            }
+        }
+    }
+
+    private func loadURLs(_ providers: [NSItemProvider], _ done: @escaping ([URL]) -> Void) {
+        var urls: [URL] = []
+        let group = DispatchGroup()
+        for p in providers where p.hasItemConformingToTypeIdentifier("public.file-url") {
+            group.enter()
+            _ = p.loadObject(ofClass: URL.self) { url, _ in
+                if let url { DispatchQueue.main.async { urls.append(url) } }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) { done(urls.sorted { $0.path < $1.path }) }
     }
 
     private func focusSearchSoon() { DispatchQueue.main.async { searchFocused = true } }
@@ -114,6 +156,8 @@ struct LibraryView: View {
             if index.loading { ProgressView().controlSize(.small) }
             Button { index.reload() } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.borderless).help(LZ("重新讀取論文庫"))
+            Button { adder.reset(); adder.queue = []; showAdd = true } label: { Image(systemName: "plus") }
+                .buttonStyle(.borderless).help(LZ("加入論文：DOI、arXiv、bibcode、網址或搜尋（也可以把 PDF 拖進來）"))
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
     }

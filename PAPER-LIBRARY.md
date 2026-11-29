@@ -133,6 +133,10 @@ Plus:
   to `.merged/` and their Zotero keys go into `mergedZoteroKeys`, so a
   re-import skips them. A duplicate with annotations on a different PDF is
   left alone. First run 2026-11-28: 46 groups, 422 → 376 papers.
+  Merging also fills fields the kept paper lacks from the merged-away copy
+  (journal, publisher, a page range over a lone first page; same item type
+  only); `--library-merge --fill-missing [--apply]` does the same for merges
+  already made (15 papers on 2026-11-29, log in `.import/fill-missing.md`).
 - **Preprint → published.** ADS links arXiv preprints to their journal
   versions. Nebula offers to update the metadata to the journal version,
   keeping the citekey. The PDF stays the arXiv one unless the user downloads
@@ -176,6 +180,28 @@ Each path shows what will be added and checks for duplicates (§4.4) first.
 Until the browser extension (§8.7) ships, adding from the browser means
 copying the page URL and pasting it into Add by identifier.
 
+Built 2026-11-29 (`LibraryAdd.swift`, `LibraryAddSheet.swift`):
+
+- The library tab's **+** opens the Add sheet: a DOI, arXiv id, bibcode or
+  a URL holding one is looked up; other words search ADS (arXiv without an
+  ADS token) and a result is picked.
+- PDFs **dropped on the library** are identified from the arXiv stamp or
+  DOI on their first two pages, else the sheet asks for an identifier. A
+  dropped PDF of a paper already in the library without a PDF is attached
+  to it; that is how the journal-only papers get their PDFs.
+- Metadata: ADS first, then arXiv's API (arXiv ids) or doi.org CSL JSON
+  (DOIs ADS lacks, e.g. books). Stored in Zotero's field names, like the
+  imported papers, so `.bib` export maps them the same way.
+- The citekey follows Better BibTeX's default (`authTitleYear`, first
+  three non-function words, a/b/c when taken); it reproduces 325 of the
+  331 imported Zotero keys.
+- The arXiv PDF is downloaded on Add when the user leaves the box ticked.
+- `library_add` (MCP) shows the same proposals in a dialog and adds only
+  on OK. Other windows reload on a `com.notepro.library.changed`
+  distributed notification.
+- `Nebula --library-add <id> [--library <dir>] [--apply] [--download-pdf]`
+  prints the proposal and its BibTeX; nothing is written without `--apply`.
+
 ### 4.7 What changes in Nebula
 
 - `ZoteroService`, `ZoteroWeb` and the Better BibTeX JSON-RPC calls are
@@ -185,6 +211,27 @@ copying the page URL and pasting it into Add by identifier.
   confirmation.
 - `.bib` generation reads `meta.json` directly (cited entries only, as now).
 - The literature library panel reads `status` instead of Zotero.
+
+Done 2026-11-29:
+
+- `LibraryService` has ZoteroService's calls (search, `.bib`, labels,
+  literature-note records, PDF, resolve by DOI/arXiv/title) over a cached
+  `LibraryCatalog`. The editor, cite picker, sidebar, literature sheet,
+  backfill, figure picker and MCP tools use it. A key the library lacks is
+  still asked of Zotero while "Ask Zotero for citations the library lacks"
+  (Settings ▸ Zotero) is on; turn it off at cut-over. "Open citation" and
+  "Open PDF" open the paper in Nebula's reader.
+- The MCP tools are `library_*`; the old `zotero_*` names still work.
+- `LibraryBib.swift` writes biblatex and BibTeX entries the way Better
+  BibTeX did: title case with proper nouns in `{{…}}`, Extra lines
+  (`arXiv:`, `tex.adsnote:`, `Number:`), particles and suffixes, LaTeX
+  accents for BibTeX, symbols as math. An alias gets the entry under the
+  alias. Deliberate differences: journal macros (`\apj`) become names,
+  footnote stars are dropped, and names never use biblatex's
+  `family=…, given=…` form, because Nebula's biblatex runs with
+  `backend=bibtex`, which printed those names as "family=…".
+- The figure picker renders the regions in `figures.json`; papers without
+  any use pdffigures2 as before.
 
 ## 5. Migration from Zotero
 
@@ -253,11 +300,34 @@ untested.
 
 ### 5.4 Cut-over criteria
 
+Status 2026-11-29: the first four hold (see below); reader tier 1 does not.
+
 - Every live item imported; the report has no unresolved errors.
 - All add paths in §4.6 work.
 - Every citekey used in the vault resolves (keys and aliases).
 - A full vault build produces the same `.bib` entries as before.
 - Reader tier 1 (§6.1) is complete.
+
+Checks run 2026-11-29 (`Nebula --library-bib-check --baseline <dir>`, which
+compares field by field with a saved Better BibTeX export and writes
+`.import/bib-check.md`; `Nebula --library-bib [--bibtex] [key …]` prints the
+`.bib` itself):
+
+- On the library as imported (before ADS and the merge), 357 of 415 biblatex
+  and 377 of 415 BibTeX entries match Better BibTeX on every printed field.
+  The rest are the deliberate differences above (in biblatex mostly the
+  classic name form) and a few web-page items.
+- On the current library every further difference comes from the ADS
+  update or the merge, not the generator.
+- All 52 citekeys the vault uses resolve (7 of them Zotero itself no longer
+  exported: their items were in its trash).
+- Every entry (422 keys and aliases) compiles with aasjournal (BibTeX) and
+  with biblatex (`backend=bibtex`) without errors.
+- Dropped PDFs (`Nebula --library-drop-check`): of 296 library PDFs with a
+  known DOI or arXiv id, 179 show an identifier on their first two pages
+  and 117 (mostly old scans) none, so the sheet asks. The first identifier
+  found is sometimes a cited paper's; the sheet tries up to three and
+  warns when the record's title is not on the page.
 
 ## 6. Reader
 
@@ -276,6 +346,17 @@ untested.
   static render: invert the page, then composite the `figures.json` regions
   back from the original. Doing it in a live, scrolling `PDFView` is untested. Figures that detection missed get a per-figure "keep
   colours" toggle.
+
+Audit 2026-11-29, from the code and `--reader-snapshot`: find, the three
+sidebars, highlight colours and comments, text notes, the remembered
+position and zoom, tabs, zoom / two-page / fit width, and live dark mode are
+in. Still missing:
+
+- drawing ink (imported ink shows; there is no pen);
+- a split view of one paper;
+- dark mode's "keep colours" toggle. Only 8 papers have figure regions,
+  so in the others images are inverted until figures are extracted (§7) or
+  the toggle exists.
 
 ### 6.2 Tier 2 — better than Zotero
 
