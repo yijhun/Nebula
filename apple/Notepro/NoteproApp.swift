@@ -81,6 +81,10 @@ enum NebulaMain {
         if CommandLine.arguments.contains("--library-import") { LibraryImporter.runCLI() }
         if CommandLine.arguments.contains("--library-ads") { LibraryADS.runCLI() }
         if CommandLine.arguments.contains("--library-merge") { LibraryMerge.runCLI() }
+        if CommandLine.arguments.contains("--library-bib-check") { LibraryBibCheck.runCLI() }
+        if CommandLine.arguments.contains("--library-bib") { LibraryBibCheck.exportCLI() }
+        if CommandLine.arguments.contains("--library-add") { LibraryAdd.runCLI() }
+        if CommandLine.arguments.contains("--library-drop-check") { LibraryAdd.dropCheckCLI() }
         if CommandLine.arguments.contains("--open-library") { MainActor.assumeIsolated { AppWindows.pendingRoute = .library } }
         NoteproApp.main()
     }
@@ -218,13 +222,13 @@ struct NoteproApp: App {
                     .disabled(focusedEditor == nil)
             }
             CommandMenu(Text(LZ("插入 Insert"))) {
-                Button(LZ("插入引用（Zotero）")) { focusedEditor?.triggerCite() }
+                Button(LZ("插入引用")) { focusedEditor?.triggerCite() }
                     .keyboardShortcut("k", modifiers: [.command, .shift])
                     .disabled(focusedEditor == nil)
-                Button(LZ("在 Zotero 開啟此引用")) { focusedEditor?.openCiteAtCursorInZotero() }
+                Button(LZ("在論文庫打開此引用")) { focusedEditor?.openCiteAtCursorInZotero() }
                     .keyboardShortcut("k", modifiers: [.command, .option, .shift])
                     .disabled(focusedEditor == nil)
-                Button(LZ("開此引用的 PDF（Zotero）")) { focusedEditor?.openCitePDFAtCursor() }
+                Button(LZ("開此引用的 PDF")) { focusedEditor?.openCitePDFAtCursor() }
                     .disabled(focusedEditor == nil)
                 Divider()
                 Menu(LZ("圖表 Chart")) {

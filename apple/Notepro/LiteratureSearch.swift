@@ -205,7 +205,7 @@ enum LiteratureSearch {
 }
 
 /// Minimal Atom XML parser for the arXiv API response.
-private final class ArxivParser: NSObject, XMLParserDelegate {
+final class ArxivParser: NSObject, XMLParserDelegate {
     private let data: Data
     private var papers: [Paper] = []
     private var cur: Paper?

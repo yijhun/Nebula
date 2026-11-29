@@ -152,7 +152,7 @@ final class PDFController: ObservableObject {
     func searchZotero() {
         let q = zoteroQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
-        ZoteroService.search(q) { [weak self] items in self?.zoteroResults = items }
+        LibraryService.search(q) { [weak self] items in self?.zoteroResults = items }
     }
 
     /// Build a literature note from the highlights, linked to the PDF + citekey.
@@ -302,7 +302,7 @@ struct PDFReaderView: View {
             }
             HStack(spacing: 6) {
                 Image(systemName: "books.vertical").foregroundStyle(.secondary)
-                TextField("連結 Zotero 文獻（搜尋作者/標題）…", text: $ctrl.zoteroQuery)
+                TextField(LZ("連結論文庫的論文（搜尋作者/標題）…"), text: $ctrl.zoteroQuery)
                     .textFieldStyle(.roundedBorder).frame(maxWidth: 260)
                     .onSubmit { ctrl.searchZotero() }
                 if !ctrl.citekey.isEmpty {

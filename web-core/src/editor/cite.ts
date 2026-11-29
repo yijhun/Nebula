@@ -1,7 +1,8 @@
 /**
- * cite.ts — Zotero citation picker (⌘⇧K).
+ * cite.ts — citation picker (⌘⇧K).
  *
- * Searches the local Zotero library (via the native bridge → Better BibTeX),
+ * Searches the paper library (via the native bridge's `zotero.search`, which
+ * now reads ~/Nebula Library and asks Zotero only for keys it lacks),
  * and inserts the chosen item's citekey at the cursor (format decided by the
  * caller: `[@key]` for Markdown, `\autocite{key}` for LaTeX).
  */
@@ -29,7 +30,7 @@ export function openCite(onInsert: (citekey: string) => void): void {
     "box-shadow:0 12px 40px rgba(0,0,0,.5);z-index:9998;padding:14px;font-family:-apple-system,sans-serif";
 
   const title = document.createElement("div");
-  title.textContent = t("插入引用 — 搜尋 Zotero (⌘⇧K)");
+  title.textContent = t("插入引用 — 搜尋論文庫 (⌘⇧K)");
   title.style.cssText = "font-weight:600;font-size:13px;margin-bottom:10px;opacity:.8";
   panel.appendChild(title);
 

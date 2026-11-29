@@ -3,11 +3,11 @@ import AppKit
 import PDFKit
 
 /// Nebula as an MCP tool server, so the chat panel's AI (Claude Code / Codex)
-/// can reach the user's Zotero library and NASA ADS itself — search, read
+/// can reach the user's paper library and NASA ADS itself — search, read
 /// abstracts and full texts, export BibTeX, and add missing papers.
 ///
 /// Started as `Nebula --mcp` by the CLI (see `NebulaMCP.claudeArgs` /
-/// `codexArgs`). It's the app's own binary, so it reuses ZoteroService,
+/// `codexArgs`). It's the app's own binary, so it reuses LibraryService,
 /// LiteratureSearch and PDFKit rather than duplicating them. JSON-RPC 2.0,
 /// one message per line on stdin/stdout. Nothing else may write to stdout.
 enum NebulaMCP {
@@ -24,7 +24,7 @@ enum NebulaMCP {
     static var executable: String? { Bundle.main.executablePath }
 
     /// Claude Code: an --mcp-config file, and every nebula tool pre-approved.
-    /// (The one tool that writes, zotero_add, asks the user itself.)
+    /// (The one tool that writes, library_add, asks the user itself.)
     /// With `paper`, the server also offers the reader tools for that library
     /// folder (`Nebula --mcp --paper <folder>`).
     static func claudeArgs(paper: URL? = nil) -> [String] {
@@ -48,7 +48,7 @@ enum NebulaMCP {
         }
         let args = (["--mcp"] + (paper.map { ["--paper", $0.path] } ?? [])).map(toml)
         // `exec` runs with no one to approve tool calls, so they'd all be
-        // refused; pre-approve ours (zotero_add still asks the user itself).
+        // refused; pre-approve ours (library_add still asks the user itself).
         return ["-c", "mcp_servers.\(serverName).command=\(toml(exe))",
                 "-c", "mcp_servers.\(serverName).args=[\(args.joined(separator: ","))]",
                 "-c", "mcp_servers.\(serverName).default_tools_approval_mode=\"approve\""]
@@ -58,10 +58,10 @@ enum NebulaMCP {
     static var instruction: String? {
         guard enabled else { return nil }
         return """
-        You can reach the user's Zotero library and NASA ADS through the `nebula` tools.
-        - Cite only with citekeys returned by zotero_search or zotero_get, written as [@citekey]. Never invent a citekey.
-        - If a paper you want to cite is not in Zotero, find it with ads_search (or arxiv_search), then offer to add it with zotero_add — the user confirms in a dialog — and cite the key it returns.
-        - To check numbers, equations or claims against a paper, read it with zotero_fulltext rather than relying on memory.
+        You can reach the user's paper library and NASA ADS through the `nebula` tools.
+        - Cite only with citekeys returned by library_search or library_get, written as [@citekey]. Never invent a citekey.
+        - If a paper you want to cite is not in the library, find it with ads_search (or arxiv_search), then offer to add it with library_add — the user confirms in a dialog — and cite the key it returns.
+        - To check numbers, equations or claims against a paper, read it with library_fulltext rather than relying on memory.
         """
     }
 
@@ -70,7 +70,7 @@ enum NebulaMCP {
     private static let out = FileHandle.standardOutput
     private static let writeLock = NSLock()
 
-    /// Never returns. Requests are handled on the main thread (the Zotero and
+    /// Never returns. Requests are handled on the main thread (the library and
     /// ADS helpers complete there, and the confirmation dialog must run there).
     static func run() -> Never {
         let argv = CommandLine.arguments
@@ -147,17 +147,17 @@ enum NebulaMCP {
     private static let int: [String: Any] = ["type": "integer"]
 
     static let tools: [[String: Any]] = [
-        ["name": "zotero_search",
-         "description": "Search the user's Zotero library by title, author or year (falls back to abstracts/full text). Returns citekeys to cite as [@citekey].",
+        ["name": "library_search",
+         "description": "Search the user's paper library by title, author, year, journal, tag or identifier (falls back to abstracts). Returns citekeys to cite as [@citekey].",
          "inputSchema": schema(["query": str, "limit": int], required: ["query"])],
-        ["name": "zotero_get",
-         "description": "Bibliographic record for citekeys from the user's Zotero: authors, year, journal, volume, pages, DOI and abstract.",
+        ["name": "library_get",
+         "description": "Bibliographic record for citekeys from the user's paper library: authors, year, journal, volume, pages, DOI and abstract.",
          "inputSchema": schema(["citekeys": strs], required: ["citekeys"])],
-        ["name": "zotero_bibtex",
-         "description": "BibTeX entries for citekeys from the user's Zotero.",
+        ["name": "library_bibtex",
+         "description": "BibTeX entries for citekeys from the user's paper library.",
          "inputSchema": schema(["citekeys": strs], required: ["citekeys"])],
-        ["name": "zotero_fulltext",
-         "description": "Text of a paper's PDF attached in the user's Zotero, page by page. Use page_from/page_to for long papers.",
+        ["name": "library_fulltext",
+         "description": "Text of a paper's PDF in the user's library, page by page. Use page_from/page_to for long papers.",
          "inputSchema": schema(["citekey": str, "page_from": int, "page_to": int, "max_chars": int], required: ["citekey"])],
         ["name": "ads_search",
          "description": "Search NASA ADS (astronomy literature). Query uses ADS syntax, e.g. 'author:\"Sandell, G\" year:2020' or 'NGC 7538 IRS1 jet'. Returns bibcodes, DOIs and abstracts.",
@@ -165,29 +165,35 @@ enum NebulaMCP {
         ["name": "arxiv_search",
          "description": "Search arXiv by keywords. Returns arXiv ids and abstracts.",
          "inputSchema": schema(["query": str], required: ["query"])],
-        ["name": "zotero_add",
-         "description": "Add papers to the user's Zotero library (the collection currently selected in Zotero). Identifiers: ADS bibcodes, DOIs, or arXiv ids. The user is shown the list and must confirm; returns the new citekeys.",
+        ["name": "library_add",
+         "description": "Add papers to the user's paper library. Identifiers: ADS bibcodes, DOIs, arXiv ids, or URLs containing one. The user is shown the list and must confirm; arXiv PDFs are downloaded. Returns the citekeys (the existing key when the paper is already there).",
          "inputSchema": schema(["identifiers": strs, "reason": str], required: ["identifiers"])],
     ]
 
+    /// Names the tools had while the library lived in Zotero; sessions that
+    /// started then still call them.
+    static let oldNames = ["zotero_search": "library_search", "zotero_get": "library_get",
+                           "zotero_bibtex": "library_bibtex", "zotero_fulltext": "library_fulltext",
+                           "zotero_add": "library_add"]
+
     private static func call(_ name: String, _ a: [String: Any],
                              _ done: @escaping (String, Bool) -> Void) {
-        switch name {
-        case "zotero_search":
+        switch oldNames[name] ?? name {
+        case "library_search":
             let q = a["query"] as? String ?? ""
             let limit = max(1, min(a["limit"] as? Int ?? 10, 50))
-            ZoteroService.search(q) { items in
+            LibraryService.search(q) { items in
                 guard !items.isEmpty else {
-                    return done("No match in Zotero for \"\(q)\". (Is Zotero running? If the paper isn't in the library, try ads_search.)", false)
+                    return done("No match in the library for \"\(q)\". (If the paper isn't in the library, try ads_search, then library_add.)", false)
                 }
                 done(items.prefix(limit).map { "[@\($0.citekey)] \($0.authors) (\($0.year)) — \($0.title)" }
                         .joined(separator: "\n"), false)
             }
-        case "zotero_get":
+        case "library_get":
             let keys = a["citekeys"] as? [String] ?? []
-            ZoteroService.fullMeta(keys) { map in
+            LibraryService.fullMeta(keys) { map in
                 let lines = keys.map { k -> String in
-                    guard let m = map[k] else { return "[@\(k)] — not in the user's Zotero library" }
+                    guard let m = map[k] else { return "[@\(k)] — not in the user's library" }
                     return """
                     [@\(k)]
                     title: \(m.title)
@@ -199,11 +205,11 @@ enum NebulaMCP {
                 }
                 done(lines.joined(separator: "\n\n"), false)
             }
-        case "zotero_bibtex":
-            ZoteroService.exportBib(a["citekeys"] as? [String] ?? [], format: .bibtex) { bib in
-                done(bib.isEmpty ? "None of these citekeys are in the user's Zotero library." : bib, bib.isEmpty)
+        case "library_bibtex":
+            LibraryService.exportBib(a["citekeys"] as? [String] ?? [], format: .bibtex) { bib in
+                done(bib.isEmpty ? "None of these citekeys are in the user's library." : bib, bib.isEmpty)
             }
-        case "zotero_fulltext":
+        case "library_fulltext":
             fulltext(a, done)
         case "ads_search":
             let rows = max(1, min(a["rows"] as? Int ?? 10, 25))
@@ -219,7 +225,7 @@ enum NebulaMCP {
             LiteratureSearch.arxiv(a["query"] as? String ?? "") { papers in
                 done(papers.isEmpty ? "No arXiv results." : papers.prefix(10).map(describe).joined(separator: "\n\n"), false)
             }
-        case "zotero_add":
+        case "library_add":
             add(a, done)
         default:
             done("Unknown tool \(name)", true)
@@ -233,10 +239,10 @@ enum NebulaMCP {
 
     private static func fulltext(_ a: [String: Any], _ done: @escaping (String, Bool) -> Void) {
         let key = a["citekey"] as? String ?? ""
-        ZoteroService.attachments(key) { atts in
+        LibraryService.attachments(key) { atts in
             guard let pdf = atts.first(where: \.isPDF),
                   let doc = PDFDocument(url: URL(fileURLWithPath: pdf.path)) else {
-                return done("No PDF attached to [@\(key)] in Zotero.", true)
+                return done("No PDF for [@\(key)] in the library.", true)
             }
             let n = doc.pageCount
             let from = max(1, a["page_from"] as? Int ?? 1)
@@ -254,181 +260,73 @@ enum NebulaMCP {
         }
     }
 
-    // MARK: zotero_add
+    // MARK: library_add
 
-    /// Resolve each identifier to BibTeX (ADS first, then doi.org / arXiv),
-    /// show the user exactly what will be added and where, and only on their
-    /// OK import it through Zotero's connector. Returns the new citekeys.
+    /// Look each identifier up (ADS, then arXiv / doi.org), show the user
+    /// exactly what will be added, and only on their OK write it into the
+    /// library. Returns the citekeys.
     private static func add(_ a: [String: Any], _ done: @escaping (String, Bool) -> Void) {
-        let ids = (a["identifiers"] as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        guard !ids.isEmpty else { return done("No identifiers given.", true) }
-        let group = DispatchGroup()
-        var found: [(id: String, bib: String)] = []
-        var missing: [String] = []
-        for id in ids {
-            group.enter()
-            resolveBibtex(id) { bib in
-                if let bib, bib.contains("@") { found.append((id, bib)) } else { missing.append(id) }
-                group.leave()
+        let raw = (a["identifiers"] as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !raw.isEmpty else { return done("No identifiers given.", true) }
+        let store = PaperLibraryStore(root: PaperLibraryStore.defaultRoot)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let net = LibraryAdd.Net.live()
+            var found: [LibraryAdd.Proposal] = []
+            var missing: [String] = []
+            for r in raw {
+                guard let id = LibraryAdd.parse(r) else { missing.append(r); continue }
+                do {
+                    let p = try LibraryAdd.propose(id, store: store, net: net)
+                    // Two identifiers for the same paper in one call: keep the first.
+                    if found.contains(where: { LibraryAdd.duplicate(p.meta, in: [("", $0.meta)]) != nil }) { continue }
+                    found.append(p)
+                } catch { missing.append(r) }
             }
-        }
-        group.notify(queue: .main) {
-            guard !found.isEmpty else {
-                return done("Couldn't find metadata for: \(missing.joined(separator: ", ")).", true)
-            }
-            selectedCollection { place in
-                let titles = found.map { "• " + summary(of: $0.bib) }
+            DispatchQueue.main.async {
+                guard !found.isEmpty else {
+                    return done("Couldn't find metadata for: \(missing.joined(separator: ", ")).", true)
+                }
+                let existing = found.filter { $0.duplicate != nil }
+                let new = found.filter { $0.duplicate == nil }
+                guard !new.isEmpty else {
+                    let keys = existing.compactMap { store.meta(folder: $0.duplicate!)?.citekey }
+                    return done("Already in the library. Cite them as:\n" + keys.map { "[@\($0)]" }.joined(separator: "\n"), false)
+                }
                 let alert = NSAlert()
-                alert.messageText = String(format: LZ("AI 想把 %d 篇論文加入你的 Zotero"), found.count)
-                var info = titles.joined(separator: "\n")
-                if let place { info += "\n\n" + LZ("加入位置") + "：" + place }
+                alert.messageText = String(format: LZ("AI 想把 %d 篇論文加入你的論文庫"), new.count)
+                var info = new.map { p in
+                    "• " + LibraryAddSheet.summary(p.meta) + (p.arxivPDF != nil ? "  [PDF: arXiv]" : "")
+                }.joined(separator: "\n")
+                if !existing.isEmpty {
+                    info += "\n\n" + LZ("已經在論文庫") + "：" + existing.compactMap { store.meta(folder: $0.duplicate!)?.citekey }.joined(separator: ", ")
+                }
                 if let reason = a["reason"] as? String, !reason.isEmpty { info += "\n" + LZ("原因") + "：" + reason }
                 if !missing.isEmpty { info += "\n\n" + LZ("找不到資料") + "：" + missing.joined(separator: ", ") }
                 alert.informativeText = info
-                alert.addButton(withTitle: LZ("加入 Zotero"))
+                alert.addButton(withTitle: LZ("加入論文庫"))
                 alert.addButton(withTitle: LZ("取消"))
                 NSApp.activate(ignoringOtherApps: true)
                 guard alert.runModal() == .alertFirstButtonReturn else {
-                    return done("The user declined adding these papers. Don't add them; cite only papers already in Zotero.", false)
+                    return done("The user declined adding these papers. Don't add them; cite only papers already in the library.", false)
                 }
-                importBibtex(found.map(\.bib).joined(separator: "\n\n")) { ok, detail in
-                    guard ok else { return done("Zotero refused the import: \(detail)", true) }
-                    keysAfterImport(found.map(\.bib)) { keys in
-                        var msg = "Added to Zotero\(place.map { " (\($0))" } ?? ""). Cite them as:\n"
-                        msg += keys.map { "[@\($0)]" }.joined(separator: "\n")
+                DispatchQueue.global(qos: .userInitiated).async {
+                    var keys: [String] = []
+                    var failed: [String] = []
+                    for p in new {
+                        do {
+                            let folder = try LibraryAdd.commit(p, store: store, net: net, downloadPDF: true)
+                            keys.append(store.meta(folder: folder)?.citekey ?? p.meta.citekey)
+                        } catch { failed.append("\(p.meta.citekey): \(error.localizedDescription)") }
+                    }
+                    keys += existing.compactMap { store.meta(folder: $0.duplicate!)?.citekey }
+                    DispatchQueue.main.async {
+                        var msg = "Added to the library. Cite them as:\n" + keys.map { "[@\($0)]" }.joined(separator: "\n")
+                        if !failed.isEmpty { msg += "\nFailed: \(failed.joined(separator: "; "))" }
                         if !missing.isEmpty { msg += "\nNot found: \(missing.joined(separator: ", "))" }
-                        done(msg, false)
+                        done(msg, keys.isEmpty)
                     }
                 }
             }
         }
-    }
-
-    /// "Author et al. (year) — Title" from a BibTeX entry, for the dialog.
-    /// Handles one-field-per-line entries (ADS) and single-line ones (doi.org).
-    static func summary(of bib: String) -> String {
-        func field(_ f: String) -> String {
-            let pattern = #"(?i)\b"# + f + #"\s*=\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|"([^"]*)"|(\d+))"#
-            guard let re = try? NSRegularExpression(pattern: pattern),
-                  let m = re.firstMatch(in: bib, range: NSRange(bib.startIndex..., in: bib)) else { return "" }
-            for g in 1...3 {
-                if let r = Range(m.range(at: g), in: bib) {
-                    return String(bib[r]).replacingOccurrences(of: "{", with: "")
-                        .replacingOccurrences(of: "}", with: "")
-                        .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                }
-            }
-            return ""
-        }
-        let authors = field("author").components(separatedBy: " and ")
-        let first = authors.first?.components(separatedBy: ",").first?
-            .trimmingCharacters(in: .whitespaces) ?? ""
-        let who = authors.count > 1 ? "\(first) et al." : first
-        return "\(who) (\(field("year"))) — \(field("title"))"
-    }
-
-    private static func resolveBibtex(_ id: String, _ done: @escaping (String?) -> Void) {
-        let isDOI = id.lowercased().hasPrefix("10.") || id.lowercased().hasPrefix("doi:")
-        let doi = id.replacingOccurrences(of: "doi:", with: "", options: .caseInsensitive)
-        let isArxiv = id.range(of: #"^(arxiv:)?\d{4}\.\d{4,5}(v\d+)?$"#, options: [.regularExpression, .caseInsensitive]) != nil
-        let bibcode = id.count == 19 && id.prefix(4).allSatisfy(\.isNumber)
-        if bibcode { return LiteratureSearch.adsBibtex(id, completion: done) }
-        let arxivID = id.replacingOccurrences(of: "arxiv:", with: "", options: .caseInsensitive)
-        let q = isDOI ? "doi:\"\(doi)\"" : isArxiv ? "arXiv:\(arxivID)" : id
-        // Without ADS: a DOI resolves through doi.org (any publisher), an
-        // arXiv id through arXiv's own API.
-        let fallback: () -> Void = {
-            if isDOI { return doiBibtex(doi, done) }
-            guard isArxiv else { return done(nil) }
-            LiteratureSearch.arxivByID(arxivID) { p in
-                guard let p, !p.title.isEmpty else { return done(nil) }
-                done(LiteratureSearch.arxivBibtex(p, key: LiteratureSearch.citekey(for: p)))
-            }
-        }
-        // ADS knows nearly every astronomy paper and gives clean BibTeX.
-        guard !LiteratureSearch.adsToken.isEmpty else { return fallback() }
-        LiteratureSearch.ads(q) { result in
-            if case .success(let papers) = result, let p = papers.first, !p.identifier.isEmpty {
-                LiteratureSearch.adsBibtex(p.identifier) { bib in
-                    if let bib { return done(bib) }
-                    fallback()
-                }
-            } else {
-                fallback()
-            }
-        }
-    }
-
-    /// DOI content negotiation (any publisher, no key).
-    private static func doiBibtex(_ doi: String, _ done: @escaping (String?) -> Void) {
-        guard let url = URL(string: "https://doi.org/\(doi)") else { return done(nil) }
-        var req = URLRequest(url: url)
-        req.setValue("application/x-bibtex", forHTTPHeaderField: "Accept")
-        req.timeoutInterval = 15
-        URLSession.shared.dataTask(with: req) { data, resp, _ in
-            let ok = (resp as? HTTPURLResponse)?.statusCode == 200
-            // doi.org HTML-escapes ampersands ("Astronomy &amp; Astrophysics").
-            let s = ok ? data.flatMap { String(data: $0, encoding: .utf8) }?
-                .replacingOccurrences(of: "&amp;", with: "\\&") : nil
-            DispatchQueue.main.async { done(s) }
-        }.resume()
-    }
-
-    private static let connector = URL(string: "http://127.0.0.1:23119/connector/")!
-
-    /// "My Library ▸ ngc7538_project" — where Zotero will put imports.
-    private static func selectedCollection(_ done: @escaping (String?) -> Void) {
-        var req = URLRequest(url: connector.appendingPathComponent("getSelectedCollection"))
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = Data("{}".utf8)
-        req.timeoutInterval = 5
-        URLSession.shared.dataTask(with: req) { data, _, _ in
-            let obj = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-            let lib = obj?["libraryName"] as? String
-            let col = obj?["name"] as? String
-            let place = lib.map { l in col.map { $0 == l ? l : "\(l) ▸ \($0)" } ?? l }
-            DispatchQueue.main.async { done(place) }
-        }.resume()
-    }
-
-    private static func importBibtex(_ bib: String, _ done: @escaping (Bool, String) -> Void) {
-        var req = URLRequest(url: connector.appendingPathComponent("import"))
-        req.httpMethod = "POST"
-        req.setValue("text/plain; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        req.httpBody = Data(bib.utf8)
-        req.timeoutInterval = 30
-        URLSession.shared.dataTask(with: req) { data, resp, error in
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            let body = data.flatMap { String(data: $0, encoding: .utf8) } ?? error?.localizedDescription ?? ""
-            DispatchQueue.main.async { done((200..<300).contains(code), "HTTP \(code) \(body.prefix(200))") }
-        }.resume()
-    }
-
-    /// Better BibTeX assigns citekeys a moment after import; look each paper
-    /// up by title until it shows up (up to ~6s).
-    private static func keysAfterImport(_ bibs: [String], _ done: @escaping ([String]) -> Void) {
-        let titles = bibs.map { summary(of: $0).components(separatedBy: " — ").last ?? "" }
-        var keys: [String] = []
-        var attempt = 0
-        func tryOnce() {
-            let group = DispatchGroup()
-            var found: [String] = []
-            for t in titles where !t.isEmpty {
-                group.enter()
-                ZoteroService.search(String(t.prefix(60))) { items in
-                    if let k = items.first?.citekey { found.append(k) }
-                    group.leave()
-                }
-            }
-            group.notify(queue: .main) {
-                keys = found
-                attempt += 1
-                if keys.count >= titles.count || attempt >= 6 { done(keys) }
-                else { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { tryOnce() } }
-            }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { tryOnce() }
     }
 }

@@ -53,6 +53,12 @@ enum LibraryMerge {
         let store = PaperLibraryStore(root: value("--library").map { URL(fileURLWithPath: $0) } ?? PaperLibraryStore.defaultRoot)
         let planURL = store.importDir.appendingPathComponent("merge-plan.json")
         do {
+            if args.contains("--fill-missing") {
+                let n = try fillMissingFromMerged(store: store, apply: args.contains("--apply"))
+                print(args.contains("--apply") ? "Filled empty fields on \(n) papers from their merged copies."
+                                               : "\(n) papers have empty fields their merged copies fill. Nothing changed; add --apply.")
+                exit(0)
+            }
             if args.contains("--apply") {
                 guard let plan = store.read(Plan.self, from: planURL) else {
                     throw ZoteroImportError.missing("No \(planURL.path); run --library-merge without --apply first")
@@ -268,6 +274,7 @@ enum LibraryMerge {
                 if (order[m.status ?? ""] ?? -1) > (order[keep.status ?? ""] ?? -1) { keep.status = m.status }
                 if (m.lastOpened ?? "") > (keep.lastOpened ?? "") { keep.lastOpened = m.lastOpened }
                 if m.added < keep.added { keep.added = m.added }
+                fillMissing(&keep.bibliographic, from: m.bibliographic)
                 var zk = keep.mergedZoteroKeys ?? []
                 for k in [m.zoteroKey].compactMap({ $0 }) + (m.mergedZoteroKeys ?? []) where !zk.contains(k) { zk.append(k) }
                 keep.mergedZoteroKeys = zk
@@ -288,6 +295,57 @@ enum LibraryMerge {
         }
         try store.write(log, to: store.importDir.appendingPathComponent("merge-log.json"))
         return r
+    }
+
+    /// Fields a merged-away copy had and the kept paper lacks (the journal
+    /// name, say, when the kept copy was chosen for its PDF). Only empty
+    /// fields are filled, and only between items of the same type.
+    static let fillableFields = ["publicationTitle", "journalAbbreviation", "volume", "issue", "pages", "DOI",
+                                 "date", "publisher", "ISSN", "url", "place", "ISBN", "proceedingsTitle", "bookTitle"]
+
+    @discardableResult
+    static func fillMissing(_ keep: inout Bibliographic, from other: Bibliographic) -> [String] {
+        guard keep.itemType == other.itemType else { return [] }
+        var filled: [String] = []
+        for f in fillableFields {
+            if (keep.fields[f] ?? "").isEmpty, let v = other.fields[f], !v.isEmpty {
+                keep.fields[f] = v
+                filled.append(f)
+            }
+        }
+        // A page range beats its own first page ("807" → "807-817").
+        if let mine = keep.fields["pages"], let theirs = other.fields["pages"], !mine.contains("-"),
+           theirs.range(of: "^" + NSRegularExpression.escapedPattern(for: mine) + #"\s*[-–]"#, options: .regularExpression) != nil {
+            keep.fields["pages"] = theirs
+            filled.append("pages")
+        }
+        return filled
+    }
+
+    /// `--fill-missing`: the same filling for merges already done, from the
+    /// folders in `.merged/` that `merge-log.json` names. Logs to
+    /// `.import/fill-missing.md`.
+    static func fillMissingFromMerged(store: PaperLibraryStore, apply: Bool) throws -> Int {
+        let log = store.read([Group].self, from: store.importDir.appendingPathComponent("merge-log.json")) ?? []
+        let mergedRoot = store.root.appendingPathComponent(".merged", isDirectory: true)
+        var md = "# Fields filled from merged copies\n\n"
+        var count = 0
+        for g in log where !g.skip {
+            let kURL = store.folder(g.keep).appendingPathComponent("meta.json")
+            guard var keep = store.read(PaperMeta.self, from: kURL) else { continue }
+            var filled: [String] = []
+            for o in g.merge {
+                guard let m = store.read(PaperMeta.self, from: mergedRoot.appendingPathComponent(o).appendingPathComponent("meta.json"))
+                else { continue }
+                filled += fillMissing(&keep.bibliographic, from: m.bibliographic)
+            }
+            guard !filled.isEmpty else { continue }
+            count += 1
+            md += "- `\(g.keep)`: \(filled.joined(separator: ", "))\n"
+            if apply { try store.write(keep, to: kURL) }
+        }
+        try? md.write(to: store.importDir.appendingPathComponent("fill-missing.md"), atomically: true, encoding: .utf8)
+        return count
     }
 
     /// A copy-on-write clone on APFS, so a copied PDF costs no space.

@@ -172,6 +172,42 @@ enum ReaderSnapshot {
         print("link opened: page \((ctrl.pdfView?.currentPage).flatMap { ctrl.pdfView?.document?.index(for: $0) }.map { $0 + 1 } ?? 0), selection \"\(ctrl.pdfView?.currentSelection?.string ?? "")\"")
 
         ctrl.detachCurrent(); session.saveAll()
+
+        // The Add sheet, in its own window: empty, then with a proposal
+        // (an invented paper; nothing is looked up or written).
+        let adder = LibraryAddModel(store: session.store)
+        let addWindow = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 560, height: 420),
+                                 styleMask: [.titled], backing: .buffered, defer: false)
+        addWindow.appearance = NSAppearance(named: .aqua)
+        addWindow.contentView = NSHostingView(rootView: LibraryAddSheet(model: adder, onClose: {}))
+        addWindow.setFrameOrigin(CGPoint(x: -5000, y: -4000))
+        addWindow.orderBack(nil)
+        func addShot(_ name: String) {
+            pump()
+            guard let v = addWindow.contentView else { return }
+            addWindow.setContentSize(v.fittingSize)
+            v.layoutSubtreeIfNeeded()
+            guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+            v.cacheDisplay(in: v.bounds, to: rep)
+            let flat = NSImage(size: v.bounds.size, flipped: false) { r in
+                NSColor.windowBackgroundColor.setFill(); r.fill(); rep.draw(in: r); return true
+            }
+            if let t = flat.tiffRepresentation, let r = NSBitmapImageRep(data: t) {
+                try? r.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("\(name).png"))
+            }
+        }
+        addShot("8-add-empty")
+        var demo = LibraryAdd.newMeta(itemType: "journalArticle", title: "Dust rings around a young star in the ZQ Xyz cloud",
+                                      year: "2031", creators: [PersonName(family: "Quill", given: "A."), PersonName(family: "Roe", given: "B.")],
+                                      fields: ["publicationTitle": "The Astrophysical Journal", "volume": "999", "pages": "12"],
+                                      ids: PlanIDs(doi: "10.9999/demo", arxiv: "3101.00001", bibcode: nil), version: "published")
+        demo.citekey = "quillDustRingsYoung2031"
+        adder.input = "10.9999/demo"
+        adder.proposal = LibraryAdd.Proposal(meta: demo, source: "ADS", arxivPDF: URL(string: "https://arxiv.org/pdf/3101.00001"))
+        addShot("9-add-proposal")
+        adder.proposal?.duplicate = papers.first?.folder
+        adder.proposal?.duplicateHasPDF = true
+        addShot("10-add-duplicate")
         exit(0)
     }
 

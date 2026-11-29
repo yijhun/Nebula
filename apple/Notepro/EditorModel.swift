@@ -670,7 +670,7 @@ final class EditorModel: ObservableObject, Identifiable {
             }
         case "zotero.search":
             let query = params["query"] as? String ?? ""
-            ZoteroService.search(query) { [weak self] items in
+            LibraryService.search(query) { [weak self] items in
                 let arr = items.map { ["citekey": $0.citekey, "title": $0.title,
                                        "authors": $0.authors, "year": $0.year] }
                 let data = (try? JSONSerialization.data(withJSONObject: arr)) ?? Data("[]".utf8)
@@ -678,7 +678,7 @@ final class EditorModel: ObservableObject, Identifiable {
             }
         case "zotero.bib":
             let keys = params["keys"] as? [String] ?? []
-            ZoteroService.exportBib(keys) { [weak self] bib in
+            LibraryService.exportBib(keys) { [weak self] bib in
                 self?.resolveRPC(id, ok: true, payload: bib)
             }
         case "tikz.render":
@@ -688,7 +688,7 @@ final class EditorModel: ObservableObject, Identifiable {
             }
         case "zotero.meta":
             let keys = params["keys"] as? [String] ?? []
-            ZoteroService.meta(keys) { [weak self] map in
+            LibraryService.meta(keys) { [weak self] map in
                 let data = (try? JSONSerialization.data(withJSONObject: map)) ?? Data("{}".utf8)
                 self?.resolveRPCJSON(id, ok: true, rawJSON: String(data: data, encoding: .utf8) ?? "{}")
             }
@@ -778,6 +778,7 @@ final class EditorModel: ObservableObject, Identifiable {
     /// isn't running, macOS launches it first. Falls back to selecting by the
     /// raw key (works for Zotero's own keys too).
     static func openInZotero(citekey: String) {
+        if openInLibrary(citekey: citekey) { return }
         let escaped = citekey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? citekey
         guard let url = URL(string: "zotero://select/items/@\(escaped)") else { return }
         NSWorkspace.shared.open(url)
@@ -787,10 +788,22 @@ final class EditorModel: ObservableObject, Identifiable {
     /// stay in Zotero, so they round-trip). Better BibTeX resolves `@citekey`
     /// and Zotero picks the item's first PDF attachment.
     static func openPDFInZotero(citekey: String) {
+        if openInLibrary(citekey: citekey) { return }
         let escaped = citekey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? citekey
         guard let url = URL(string: "zotero://open-pdf/library/items/@\(escaped)") else { return }
         NSWorkspace.shared.open(url)
     }
+    /// Opens a library paper in Nebula's reader. False when the library
+    /// doesn't have the key (the caller then asks Zotero).
+    @discardableResult
+    static func openInLibrary(citekey: String) -> Bool {
+        guard LibraryCatalog.shared.current().paper(citekey) != nil,
+              let enc = citekey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "nebula://paper/\(enc)") else { return false }
+        MainActor.assumeIsolated { AppWindows.go(.paper(url)) }
+        return true
+    }
+
     /// Open the in-document find bar (⌘F) inside the editor.
     func find() { webView?.evaluateJavaScript("window.notepro.find()") }
 
@@ -1583,8 +1596,8 @@ final class EditorModel: ObservableObject, Identifiable {
             let format: ZoteroService.BibFormat = (obj["bibFormat"] as? String) == "bibtex" ? .bibtex : .biblatex
             let name = self.currentURL?.deletingPathExtension().lastPathComponent ?? "note"
             // Auto-generate references.bib from Zotero for the cited keys.
-            if !keys.isEmpty { self.statusText = "取得 Zotero 引用…" }
-            ZoteroService.exportBib(keys, format: format) { [weak self] zbib in
+            if !keys.isEmpty { self.statusText = LZ("取得引用…") }
+            LibraryService.exportBib(keys, format: format) { [weak self] zbib in
                 guard let self else { return }
                 let bib = self.mergeLocalLib(zbib.isEmpty ? converterBib : zbib)
                 // Write references.bib into the hidden output folder (not the vault).
@@ -1644,7 +1657,7 @@ final class EditorModel: ObservableObject, Identifiable {
                     }
                 }
             }
-            if keys.isEmpty { proceed("") } else { ZoteroService.exportBib(keys, completion: proceed) }
+            if keys.isEmpty { proceed("") } else { LibraryService.exportBib(keys, completion: proceed) }
         }
     }
 
@@ -1750,7 +1763,7 @@ final class EditorModel: ObservableObject, Identifiable {
                 }
             }
             if keys.isEmpty || project.meta.bib == "manual" { finishBib("") }
-            else { self.statusText = "取得 Zotero 引用…"; ZoteroService.exportBib(keys, completion: finishBib) }
+            else { self.statusText = LZ("取得引用…"); LibraryService.exportBib(keys, completion: finishBib) }
         }
     }
 
@@ -2110,15 +2123,15 @@ final class EditorModel: ObservableObject, Identifiable {
             if !merged.isEmpty { try? merged.write(to: target, atomically: true, encoding: .utf8) }
             return
         }
-        statusText = "取得 Zotero 引用…"
-        ZoteroService.exportBib(keys, format: format) { [weak self] zbib in
+        statusText = LZ("取得引用…")
+        LibraryService.exportBib(keys, format: format) { [weak self] zbib in
             guard let self else { return }
             let bib = self.mergeLocalLib(zbib.isEmpty ? fallback : zbib)
             if !bib.isEmpty {
                 try? bib.write(to: target, atomically: true, encoding: .utf8)
                 self.statusText = "已寫入 references.bib（\(keys.count) 筆引用）"
             } else {
-                self.statusText = "⚠ Zotero 未回傳引用（請確認 Zotero 開著）"
+                self.statusText = LZ("⚠ 論文庫沒有這些引用")
             }
         }
     }

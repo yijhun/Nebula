@@ -114,7 +114,17 @@ final class LibraryIndex: ObservableObject {
     let store: PaperLibraryStore
     private var generation = 0
 
-    init(store: PaperLibraryStore) { self.store = store }
+    private var changeObserver: NSObjectProtocol?
+
+    init(store: PaperLibraryStore) {
+        self.store = store
+        // A paper added elsewhere (the AI's library_add, another window).
+        changeObserver = DistributedNotificationCenter.default().addObserver(
+            forName: LibraryAdd.changedNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.loadedOnce else { return }
+            self.reload()
+        }
+    }
 
     func reload() {
         generation += 1

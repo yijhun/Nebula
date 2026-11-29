@@ -189,15 +189,15 @@ struct LiteratureLibraryView: View {
                     ProgressView().controlSize(.small)
                 } else {
                     Button { backfill(e) } label: { Image(systemName: "arrow.down.doc") }
-                        .buttonStyle(.borderless).help(LZ("從 Zotero 回填書目"))
+                        .buttonStyle(.borderless).help(LZ("從論文庫回填書目"))
                 }
                 Button { onOpen(e.url) } label: { Image(systemName: "doc.text") }
                     .buttonStyle(.borderless).help("開啟筆記")
                 if let cite = e.properties["cite"], !cite.isEmpty {
                     Button { EditorModel.openInZotero(citekey: cite) } label: { Image(systemName: "books.vertical.circle") }
-                        .buttonStyle(.borderless).help("在 Zotero 開啟")
+                        .buttonStyle(.borderless).help(LZ("在論文庫打開"))
                     Button { EditorModel.openPDFInZotero(citekey: cite) } label: { Image(systemName: "doc.richtext") }
-                        .buttonStyle(.borderless).help(LZ("在 Zotero 開 PDF"))
+                        .buttonStyle(.borderless).help(LZ("打開 PDF"))
                 }
                 if let urlStr = e.properties["url"], let u = URL(string: urlStr) {
                     Button { NSWorkspace.shared.open(u) } label: { Image(systemName: "safari") }
