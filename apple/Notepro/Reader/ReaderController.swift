@@ -514,10 +514,6 @@ final class ReaderController: ObservableObject {
     /// ⌘F finds, ⌘G next match. Paper keys do nothing on the library tab.
     func installKeys(window: NSWindow) {
         self.window = window
-        // A paper reads best on the whole screen: the reader window can go
-        // full screen (green button, ⌃⌘F, or the toolbar button).
-        window.collectionBehavior.remove([.fullScreenNone, .fullScreenAuxiliary])
-        window.collectionBehavior.insert(.fullScreenPrimary)
         showTitle(session.showLibrary ? nil : session.active)
         if let m = keyMonitor { NSEvent.removeMonitor(m) }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak window] e in
@@ -544,8 +540,10 @@ final class ReaderController: ObservableObject {
         }
     }
 
+    /// Full screen (green button, ⌃⌘F, toolbar). It works because the reader
+    /// scene is a principal window (NoteproApp); SwiftUI resets AppKit's
+    /// collection behaviour, so setting it here would not stick.
     func toggleFullScreen() { window?.toggleFullScreen(nil) }
-    var windowForTests: NSWindow? { window }
 
     // MARK: outline
 
