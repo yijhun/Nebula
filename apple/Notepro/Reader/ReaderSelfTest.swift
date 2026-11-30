@@ -103,6 +103,51 @@ enum ReaderSelfTest {
                 check(pixels(page).at(50, 50) > 0.9, "light mode draws the page normally")
             }
 
+            print("Dark mode finds images by itself")
+            let imgPDF = root.appendingPathComponent("images.pdf")
+            try makeImagePDF(imgPDF)
+            if let idoc = ReaderDocument.open(imgPDF), let p0 = idoc.page(at: 0), let p1 = idoc.page(at: 1) {
+                let found = PageImageRegions.rects(for: p0)
+                check(found.count == 1 && abs(found[0].minX - 100) < 1 && abs(found[0].minY - 200) < 1
+                      && abs(found[0].width - 200) < 1 && abs(found[0].height - 150) < 1,
+                      "a raster image's place is found; a tiny one is ignored (got \(found))")
+                check(PageImageRegions.rects(for: p1).isEmpty, "a full-page image (a scan) is not kept, or the page would stay white")
+                ReaderPage.dark = true
+                let px = pixels(p0)
+                check(px.at(200, 275) > 0.75 && px.at(50, 50) < 0.25,
+                      "the image keeps its colours while the page goes dark (got \(String(format: "%.2f", px.at(200, 275))))")
+                var o = DarkOverrides()
+                o.invert.append(.init(page: 0, rect: [100, 200, 300, 350]))   // as the right-click menu stores it
+                o.keep.append(.init(page: 1, rect: [10, 10, 110, 110]))
+                ReaderPage.setOverrides(o, for: idoc)
+                check(ReaderPage.keptRegions(p0).isEmpty && pixels(p0).at(200, 275) < 0.4,
+                      "an image the user marks to invert is inverted")
+                check(ReaderPage.keptRegions(p1) == [CGRect(x: 10, y: 10, width: 100, height: 100)] && pixels(p1).at(50, 50) > 0.75,
+                      "a region the user marks to keep stays light")
+                ReaderPage.dark = false
+            } else {
+                check(false, "image test PDF opens")
+            }
+
+            print("Drawing with the pen")
+            let inkID = ReaderAnnotations.addInk(points: [CGPoint(x: 50, y: 50), CGPoint(x: 80, y: 90), CGPoint(x: 120, y: 60)],
+                                                 page: 2, width: 3, hex: "#ff6666", doc: doc2)
+            check(inkID != nil && ReaderAnnotations.rows(in: doc2).contains { $0.id == inkID && $0.kind == .ink },
+                  "a stroke shows in the annotation list")
+            ReaderAnnotations.save(from: doc2, folder: folder, store: store)
+            let withInk = store.read([LibraryAnnotation].self, from: dir.appendingPathComponent("annotations.json")) ?? []
+            let ink = withInk.first { $0.id == inkID }
+            check(ink?.kind == .ink && ink?.paths == [[50, 50, 80, 90, 120, 60]] && ink?.width == 3 && ink?.color == "#ff6666"
+                  && ink?.page == 2, "the stroke is saved with its path, width and colour (got \(String(describing: ink)))")
+            if let d3 = ReaderDocument.open(dir.appendingPathComponent("paper.pdf")) {
+                ReaderAnnotations.load(into: d3, folder: folder, store: store)
+                check(ReaderAnnotations.rows(in: d3).contains { $0.id == inkID }, "and comes back when the paper is reopened")
+                if let id = inkID { ReaderAnnotations.remove(id: id, in: d3) }
+                ReaderAnnotations.save(from: d3, folder: folder, store: store)
+                let gone = store.read([LibraryAnnotation].self, from: dir.appendingPathComponent("annotations.json")) ?? []
+                check(!gone.contains { $0.id == inkID } && gone.count == withInk.count - 1, "deleting it from the list removes it")
+            }
+
             print("Tabs and suspension")
             let session = ReaderSession(store: store, persists: false)
             var urls: [URL] = []
@@ -296,6 +341,27 @@ enum ReaderSelfTest {
         ctx.closePDF()
         try FileManager.default.copyItem(at: url, to: url.deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("original.pdf"))
+    }
+
+    /// Page 1: a light grey 200×150 image at (100, 200) and a 20×20 one;
+    /// page 2: one image over the whole page, like a scan.
+    static func makeImagePDF(_ url: URL) throws {
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        guard let ctx = CGContext(url as CFURL, mediaBox: &box, nil) else { throw ZoteroImportError.missing("PDF context") }
+        func image(_ grey: UInt8) -> CGImage {
+            var px = [UInt8](repeating: grey, count: 16 * 16)
+            let c = CGContext(data: &px, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 16,
+                              space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
+            return c.makeImage()!
+        }
+        ctx.beginPDFPage(nil)
+        ctx.draw(image(220), in: CGRect(x: 100, y: 200, width: 200, height: 150))
+        ctx.draw(image(220), in: CGRect(x: 400, y: 600, width: 20, height: 20))
+        ctx.endPDFPage()
+        ctx.beginPDFPage(nil)
+        ctx.draw(image(250), in: box)
+        ctx.endPDFPage()
+        ctx.closePDF()
     }
 
     /// Grey levels of a page rendered at 1 pt per pixel; at(x, y) uses PDF

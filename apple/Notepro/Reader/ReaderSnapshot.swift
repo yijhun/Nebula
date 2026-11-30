@@ -79,6 +79,7 @@ enum ReaderSnapshot {
         let lib = session.library
         print("library tab in front \(session.showLibrary); \(lib.entries.count) papers, \(lib.files.count) other files, projects \(lib.projectTree.map(\.path)), \(lib.tagCounts.count) tags")
         shot("0-library")
+        print("full screen allowed: \(window.collectionBehavior.contains(.fullScreenPrimary) && !window.collectionBehavior.contains(.fullScreenNone)) (behavior \(window.collectionBehavior.rawValue), keys installed \(ctrl.windowForTests === window))")
         if let p = lib.projectTree.first(where: { $0.children != nil }) ?? lib.projectTree.first {
             ctrl.librarySource = .project(p.path)
             pump(0.2)
@@ -170,6 +171,29 @@ enum ReaderSnapshot {
         session.openLink(URL(string: "nebula://paper/\(lastFolder)?page=1&quote=dominated%20by%20protostellar%20feedback")!)
         pump(0.8)
         print("link opened: page \((ctrl.pdfView?.currentPage).flatMap { ctrl.pdfView?.document?.index(for: $0) }.map { $0 + 1 } ?? 0), selection \"\(ctrl.pdfView?.currentSelection?.string ?? "")\"")
+
+        // Pen, split view, and dark mode on a page with raster images.
+        if let pv = ctrl.pdfView, let doc = pv.document,
+           let page = (0..<doc.pageCount).lazy.compactMap({ doc.page(at: $0) }).first(where: { !PageImageRegions.rects(for: $0).isEmpty }) {
+            pv.go(to: page); pump(0.4)
+            let b = page.bounds(for: .cropBox)
+            let pts = stride(from: 0.0, through: 1.0, by: 0.05).map { t in
+                CGPoint(x: b.minX + 80 + 200 * t, y: b.maxY - 120 - 30 * sin(t * 6))
+            }
+            ctrl.strokeDrawn(page: page, points: pts)
+            print("pen: rows with ink \(ctrl.rows.filter { $0.kind == .ink }.count); images on page \(doc.index(for: page) + 1): \(PageImageRegions.rects(for: page).map { "\(Int($0.width))×\(Int($0.height))" })")
+            shot("11-pen")
+            ctrl.split = true
+            pump(1.0)
+            if let s2 = ctrl.secondView, let last = doc.page(at: doc.pageCount - 1) { s2.go(to: last) }
+            print("split: second view \(ctrl.secondView != nil), same document \(ctrl.secondView?.document === doc)")
+            shot("12-split")
+            ctrl.split = false
+            if !ctrl.dark { ctrl.toggleDark() }
+            pv.go(to: page); pump(0.8)
+            shot("13-dark-images")
+            ctrl.toggleDark()
+        }
 
         ctrl.detachCurrent(); session.saveAll()
 

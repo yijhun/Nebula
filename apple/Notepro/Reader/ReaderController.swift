@@ -19,8 +19,28 @@ final class ReaderController: ObservableObject {
     @Published var highlightHex = UserDefaults.standard.string(forKey: "readerHighlight") ?? "#ffd400" {
         didSet { UserDefaults.standard.set(highlightHex, forKey: "readerHighlight") }
     }
-    @Published var noteMode = false
-    @Published var captureMode = false
+    @Published var noteMode = false {
+        didSet { if noteMode { penMode = false; captureMode = false; keepMode = false } }
+    }
+    @Published var captureMode = false {
+        didSet { if captureMode { penMode = false; noteMode = false; keepMode = false } }
+    }
+    /// Drawing ink with the pen (PAPER-LIBRARY.md §6.1).
+    @Published var penMode = false {
+        didSet { if penMode { noteMode = false; captureMode = false; keepMode = false } }
+    }
+    @Published var penWidth = UserDefaults.standard.object(forKey: "readerPenWidth") as? Double ?? 1.5 {
+        didSet { UserDefaults.standard.set(penWidth, forKey: "readerPenWidth") }
+    }
+    /// Dragging out a region to keep in colour in dark mode.
+    @Published var keepMode = false {
+        didSet { if keepMode { penMode = false; noteMode = false; captureMode = false } }
+    }
+    /// A second view of the same paper (two places at once).
+    @Published var split = false {
+        didSet { if !split { secondView = nil } }
+    }
+    weak var secondView: ReaderPDFView? { didSet { attachSecond() } }
     @Published var dark = ReaderPage.dark
     @Published var twoUp = false
     @Published var status = ""
@@ -136,6 +156,7 @@ final class ReaderController: ObservableObject {
         refreshRows()
         outline = Self.flatten(doc.outlineRoot, depth: 0, doc: doc)
         if showChat { bindChat() }
+        attachSecond()
         applyPendingGoto()
         status = tab.folder.map { "Library: \($0)" } ?? tab.url.lastPathComponent
         if !session.showLibrary { showTitle(tab) }
@@ -275,7 +296,7 @@ final class ReaderController: ObservableObject {
     }
 
     func highlight() {
-        guard let pv = pdfView else { return }
+        guard let pv = activeView else { return }
         if ReaderAnnotations.highlightSelection(in: pv, hex: highlightHex) { annotationsChanged() }
         else { status = LZ("先選取文字再標記") }
     }
@@ -304,6 +325,77 @@ final class ReaderController: ObservableObject {
     func jump(toPage i: Int) {
         guard let pv = pdfView, let page = pv.document?.page(at: i) else { return }
         pv.go(to: page)
+    }
+
+    /// The second view shows the same document, starting where the first is.
+    func attachSecond() {
+        guard let v = secondView else { return }
+        let doc = pdfView?.document
+        guard v.document !== doc else { return }
+        v.document = doc
+        v.displayMode = .singlePageContinuous
+        if let dest = pdfView?.currentDestination { DispatchQueue.main.async { v.go(to: dest) } }
+    }
+
+    /// The view the user is working in: the second one when it has the
+    /// selection or focus.
+    var activeView: PDFView? {
+        if let s = secondView, s.currentSelection != nil || s.window?.firstResponder === s { return s }
+        return pdfView
+    }
+
+    func strokeDrawn(page: PDFPage, points: [CGPoint]) {
+        guard let d = page.document else { return }
+        ReaderAnnotations.addInk(points: points, page: d.index(for: page), width: penWidth, hex: highlightHex, doc: d)
+        annotationsChanged()
+    }
+
+    // MARK: dark mode regions
+
+    private var darkURL: URL? {
+        session.active?.folder.map { session.store.folder($0).appendingPathComponent("dark.json") }
+    }
+
+    private func saveOverrides(_ o: DarkOverrides) {
+        guard let doc = pdfView?.document else { return }
+        ReaderPage.setOverrides(o, for: doc)
+        if let url = darkURL { try? session.store.write(o, to: url) }
+        redrawPages()
+    }
+
+    /// Drag-out region (view coordinates of `view`) → kept in colour.
+    func keepRegion(_ viewRect: CGRect, in view: PDFView) {
+        keepMode = false
+        guard let doc = view.document,
+              let page = view.page(for: CGPoint(x: viewRect.midX, y: viewRect.midY), nearest: true) else { return }
+        let r = view.convert(viewRect, to: page)
+        guard r.width > 8, r.height > 8 else { status = LZ("框選範圍太小"); return }
+        var o = ReaderPage.overrides(for: doc)
+        o.keep.append(.init(page: doc.index(for: page), rect: ReaderAnnotations.array(r)))
+        saveOverrides(o)
+        status = darkURL == nil ? LZ("只有論文庫的論文會記住這個設定") : LZ("這個範圍在深色模式保留原色")
+    }
+
+    /// Right-click items for dark mode at a point on a page.
+    func darkMenuItems(page: PDFPage, point: CGPoint) -> [NSMenuItem] {
+        guard dark, let doc = page.document else { return [] }
+        let i = doc.index(for: page)
+        var o = ReaderPage.overrides(for: doc)
+        var items: [NSMenuItem] = []
+        func item(_ title: String, _ action: @escaping () -> Void) {
+            items.append(ClosureMenuItem(title: title, action: action))
+        }
+        if let k = o.keep.firstIndex(where: { $0.page == i && ReaderAnnotations.rect($0.rect).contains(point) }) {
+            item(LZ("這裡不再保留原色")) { [weak self] in o.keep.remove(at: k); self?.saveOverrides(o) }
+        } else if let v = o.invert.firstIndex(where: { $0.page == i && ReaderAnnotations.rect($0.rect).contains(point) }) {
+            item(LZ("這張圖恢復保留原色")) { [weak self] in o.invert.remove(at: v); self?.saveOverrides(o) }
+        } else if let r = ReaderPage.keptRegions(page).first(where: { $0.contains(point) }) {
+            item(LZ("這張圖也反轉成深色")) { [weak self] in
+                o.invert.append(.init(page: i, rect: ReaderAnnotations.array(r))); self?.saveOverrides(o)
+            }
+        }
+        item(LZ("框選要保留原色的範圍…")) { [weak self] in self?.keepMode = true }
+        return items
     }
 
     func noteClicked(page: PDFPage, point: CGPoint) {
@@ -351,8 +443,14 @@ final class ReaderController: ObservableObject {
         dark.toggle()
         ReaderPage.dark = dark
         UserDefaults.standard.set(dark, forKey: "readerDark")
-        // Pages cache their tiles; re-attaching the document redraws them.
-        if let pv = pdfView, let doc = pv.document {
+        if !dark { keepMode = false }
+        redrawPages()
+    }
+
+    /// Pages cache their tiles; re-attaching the document redraws them.
+    func redrawPages() {
+        for pv in [pdfView, secondView].compactMap({ $0 }) {
+            guard let doc = pv.document else { continue }
             let dest = pv.currentDestination
             pv.document = nil; pv.document = doc
             if let dest { pv.go(to: dest) }
@@ -372,8 +470,8 @@ final class ReaderController: ObservableObject {
 
     // MARK: capture (figure → note + Keynote clipboard)
 
-    func capture(_ viewRect: CGRect) {
-        guard let pv = pdfView, let doc = pv.document,
+    func capture(_ viewRect: CGRect, in view: PDFView? = nil) {
+        guard let pv = view ?? pdfView, let doc = pv.document,
               let page = pv.page(for: CGPoint(x: viewRect.midX, y: viewRect.midY), nearest: true) else { return }
         let pageRect = pv.convert(viewRect, to: page)
         guard pageRect.width > 8, pageRect.height > 8,
@@ -416,6 +514,10 @@ final class ReaderController: ObservableObject {
     /// ⌘F finds, ⌘G next match. Paper keys do nothing on the library tab.
     func installKeys(window: NSWindow) {
         self.window = window
+        // A paper reads best on the whole screen: the reader window can go
+        // full screen (green button, ⌃⌘F, or the toolbar button).
+        window.collectionBehavior.remove([.fullScreenNone, .fullScreenAuxiliary])
+        window.collectionBehavior.insert(.fullScreenPrimary)
         showTitle(session.showLibrary ? nil : session.active)
         if let m = keyMonitor { NSEvent.removeMonitor(m) }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak window] e in
@@ -442,6 +544,9 @@ final class ReaderController: ObservableObject {
         }
     }
 
+    func toggleFullScreen() { window?.toggleFullScreen(nil) }
+    var windowForTests: NSWindow? { window }
+
     // MARK: outline
 
     static func flatten(_ node: PDFOutline?, depth: Int, doc: PDFDocument) -> [OutlineRow] {
@@ -457,17 +562,105 @@ final class ReaderController: ObservableObject {
     }
 }
 
-/// The reader's PDFView: capture and note modes on top of normal reading.
+/// The reader's PDFView: capture, note and pen modes on top of normal
+/// reading, and dark-mode items in the right-click menu.
 final class ReaderPDFView: CapturePDFView {
     var noteActive: () -> Bool = { false }
     var onNote: ((PDFPage, CGPoint) -> Void)?
+    var penActive: () -> Bool = { false }
+    var penStyle: () -> (width: Double, hex: String) = { (1.5, "#ffd400") }
+    /// A finished stroke, in the page's coordinates.
+    var onStroke: ((PDFPage, [CGPoint]) -> Void)?
+    var extraMenuItems: ((PDFPage, CGPoint) -> [NSMenuItem])?
+
+    private var strokePage: PDFPage?
+    private var strokePoints: [CGPoint] = []         // page space
+    private lazy var strokeLayer: CAShapeLayer = {
+        let l = CAShapeLayer()
+        l.fillColor = nil
+        l.lineCap = .round; l.lineJoin = .round
+        wantsLayer = true
+        layer?.addSublayer(l)
+        return l
+    }()
 
     override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
         if noteActive() {
-            let p = convert(event.locationInWindow, from: nil)
             if let page = page(for: p, nearest: true) { onNote?(page, convert(p, to: page)) }
+            return
+        }
+        if penActive(), let page = page(for: p, nearest: true) {
+            strokePage = page
+            strokePoints = [convert(p, to: page)]
+            let style = penStyle()
+            strokeLayer.strokeColor = (NSColor(hex: style.hex) ?? .systemYellow).cgColor
+            strokeLayer.lineWidth = CGFloat(style.width) * scaleFactor
+            strokeLayer.frame = bounds
+            updateStrokeLayer()
             return
         }
         super.mouseDown(with: event)
     }
+
+    override func mouseDragged(with event: NSEvent) {
+        if let page = strokePage {
+            let p = convert(convert(event.locationInWindow, from: nil), to: page)
+            // Skip points closer than half a point: they add size, not shape.
+            if let last = strokePoints.last, hypot(p.x - last.x, p.y - last.y) < 0.5 { return }
+            strokePoints.append(p)
+            updateStrokeLayer()
+            return
+        }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if let page = strokePage {
+            strokePage = nil
+            strokeLayer.path = nil
+            let pts = strokePoints
+            strokePoints = []
+            if pts.count >= 2 { onStroke?(page, pts) }
+            return
+        }
+        super.mouseUp(with: event)
+    }
+
+    private func updateStrokeLayer() {
+        guard let page = strokePage, let first = strokePoints.first else { return }
+        let path = CGMutablePath()
+        path.move(to: convert(first, from: page))
+        for p in strokePoints.dropFirst() { path.addLine(to: convert(p, from: page)) }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        strokeLayer.frame = bounds
+        strokeLayer.path = path
+        CATransaction.commit()
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if penActive() { NSCursor.crosshair.set() } else { super.cursorUpdate(with: event) }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        let p = convert(event.locationInWindow, from: nil)
+        if let page = page(for: p, nearest: true), let items = extraMenuItems?(page, convert(p, to: page)), !items.isEmpty {
+            menu.insertItem(.separator(), at: 0)
+            for item in items.reversed() { menu.insertItem(item, at: 0) }
+        }
+        return menu
+    }
+}
+
+/// A menu item that runs a closure.
+final class ClosureMenuItem: NSMenuItem {
+    private let run: () -> Void
+    init(title: String, action: @escaping () -> Void) {
+        run = action
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
+    }
+    required init(coder: NSCoder) { fatalError("not used") }
+    @objc private func fire() { run() }
 }
