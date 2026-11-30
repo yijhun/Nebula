@@ -162,13 +162,14 @@ final class ReaderController: ObservableObject {
         if !session.showLibrary { showTitle(tab) }
     }
 
-    /// The window's title bar: the paper's title, its citekey underneath.
+    /// The window's title bar: authors and year ("Frau et al. 2014"), the
+    /// paper's title underneath.
     func showTitle(_ tab: ReaderTab?) {
         guard let window else { return }
         guard let tab else { window.title = LZ("論文庫"); window.subtitle = ""; return }
-        if let f = tab.folder, let m = session.store.meta(folder: f), !m.title.isEmpty {
-            window.title = m.title
-            window.subtitle = m.citekey
+        if tab.folder != nil {
+            window.title = session.label(tab)
+            window.subtitle = session.paperTitle(tab) ?? ""
         } else {
             window.title = tab.title; window.subtitle = ""
         }

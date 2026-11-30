@@ -108,7 +108,7 @@ struct ReaderTabBar: View {
                 ForEach(session.tabs) { t in
                     let active = t.id == session.activeID && !session.showLibrary
                     HStack(spacing: 4) {
-                        Text(t.title).lineLimit(1).font(.caption)
+                        Text(session.label(t)).lineLimit(1).font(.caption)
                             .foregroundStyle(active ? .primary : (session.isLive(t.id) ? .secondary : .tertiary))
                         Button { ctrl.detachCurrentIf(t.id); session.close(t.id) } label: {
                             Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
@@ -122,7 +122,8 @@ struct ReaderTabBar: View {
                                 in: RoundedRectangle(cornerRadius: 6))
                     .contentShape(Rectangle())
                     .onTapGesture { session.select(t.id) }
-                    .help(session.isLive(t.id) ? t.url.path : "\(t.url.path)\n\(LZ("休眠中：點了才載入"))")
+                    .help([session.paperTitle(t) ?? t.url.lastPathComponent,
+                           session.isLive(t.id) ? nil : LZ("休眠中：點了才載入")].compactMap { $0 }.joined(separator: "\n"))
                 }
                 Button { ctrl.openLibrarySearch() } label: { Image(systemName: "plus") }
                     .buttonStyle(.borderless).padding(.horizontal, 8)

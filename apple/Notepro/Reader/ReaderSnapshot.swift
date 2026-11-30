@@ -134,6 +134,7 @@ enum ReaderSnapshot {
 
         session.selectNext(-1)
         shot("6-switched-tab")
+        print("tab labels: \(session.tabs.map { session.label($0) }); active title \(session.active.map { session.label($0) } ?? "") / \(session.active.flatMap { session.paperTitle($0) } ?? "")")
 
         // To the library tab and back: the paper keeps its page and the
         // annotations made before leaving are saved.
