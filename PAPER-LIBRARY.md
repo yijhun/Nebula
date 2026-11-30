@@ -300,7 +300,7 @@ untested.
 
 ### 5.4 Cut-over criteria
 
-Status 2026-11-29: the first four hold (see below); reader tier 1 does not.
+Status 2026-11-30: all five are built and pass the self-tests and snapshots (see below and §6.1); the UI still needs a click-through by the user. After that, turning off "Ask Zotero for citations the library lacks" retires Zotero.
 
 - Every live item imported; the report has no unresolved errors.
 - All add paths in §4.6 work.
@@ -349,14 +349,25 @@ compares field by field with a saved Better BibTeX export and writes
 
 Audit 2026-11-29, from the code and `--reader-snapshot`: find, the three
 sidebars, highlight colours and comments, text notes, the remembered
-position and zoom, tabs, zoom / two-page / fit width, and live dark mode are
-in. Still missing:
+position and zoom, tabs, zoom / two-page / fit width, and live dark mode
+were in. Added 2026-11-30, so tier 1 is complete:
 
-- drawing ink (imported ink shows; there is no pen);
-- a split view of one paper;
-- dark mode's "keep colours" toggle. Only 8 papers have figure regions,
-  so in the others images are inverted until figures are extracted (§7) or
-  the toggle exists.
+- **Pen.** A toolbar toggle draws ink strokes in the highlight colour, in
+  three widths; each stroke is one ink annotation in `annotations.json`
+  (paths in PDF points) and is deleted from the annotation list.
+- **Split view.** A toolbar toggle adds a second view of the same paper
+  below the first. Both show the same document, so annotations made in
+  either appear in both; only the first view's place is remembered.
+- **Dark mode keeps images without marking figures.** Each page's content
+  stream is scanned for raster images (image XObjects inside forms
+  included, touching tiles merged; under 40 pt or over 80 % of the page,
+  i.e. a scan, are left out), and those regions keep their colours along
+  with `figures.json` regions. Right-click in dark mode: "invert this
+  image too", "stop keeping colours here", or drag out a region to keep;
+  the choices are saved per paper in `dark.json`. On the library (334
+  PDFs, 9217 pages) 256 papers have kept images; scanning all pages takes
+  15 s, the slowest page 0.4 s, once per page
+  (`Nebula --reader-image-check`). Vector plots are inverted like text.
 
 ### 6.2 Tier 2 — better than Zotero
 

@@ -38,6 +38,9 @@ enum ReaderAnnotations {
                                                        width: f.rect[2] - f.rect[0], height: f.rect[3] - f.rect[1]))
         }
         ReaderPage.setFigures(regions, for: doc)
+        ReaderPage.setOverrides(store.read(DarkOverrides.self,
+                                           from: store.folder(folder).appendingPathComponent("dark.json")) ?? DarkOverrides(),
+                                for: doc)
         markClean(doc)
     }
 
@@ -135,7 +138,8 @@ enum ReaderAnnotations {
                 case .note:
                     a.rects = [array(p.bounds)]
                 case .ink:
-                    break   // drawn ink is not created in the reader yet; keep stored paths
+                    // Drawn in the reader: its paths were kept when it was drawn.
+                    if let d = drawnInk[id] { a.paths = d.paths; a.width = d.width }
                 }
                 if byID[id] == nil { order.append(id) }
                 byID[id] = a
@@ -186,6 +190,23 @@ enum ReaderAnnotations {
         view.clearSelection()
         if n > 0 { markDirty(doc) }
         return n > 0
+    }
+
+    /// Strokes drawn with the pen, by id, until they are saved.
+    private static var drawnInk: [String: LibraryAnnotation] = [:]
+
+    /// One pen stroke (points in page space) as an ink annotation.
+    @discardableResult
+    static func addInk(points: [CGPoint], page: Int, width: Double, hex: String, doc: PDFDocument) -> String? {
+        guard points.count >= 2 else { return nil }
+        let id = "n:" + UUID().uuidString.prefix(8).lowercased()
+        let path = points.flatMap { [($0.x * 100).rounded() / 100, ($0.y * 100).rounded() / 100] }.map(Double.init)
+        let a = LibraryAnnotation(id: id, kind: .ink, page: page, paths: [path], width: width, color: hex,
+                                  author: "user", created: ISO8601DateFormatter().string(from: Date()))
+        drawnInk[id] = a
+        add(a, to: doc)
+        markDirty(doc)
+        return id
     }
 
     static func addNote(on page: PDFPage, at point: CGPoint, doc: PDFDocument) {

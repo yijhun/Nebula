@@ -52,8 +52,13 @@ struct ReaderWindowView: View {
                 ReaderSidebar(ctrl: ctrl)
                     .frame(minWidth: 200, idealWidth: 260, maxWidth: 420)
             }
-            ReaderPDFRep(ctrl: ctrl)
-                .frame(minWidth: 420, minHeight: 400)
+            // The first view keeps its identity when the split opens, so the
+            // place in the paper is not lost; the second shares annotations.
+            VSplitView {
+                ReaderPDFRep(ctrl: ctrl).frame(minHeight: 200)
+                if ctrl.split { ReaderPDFRep(ctrl: ctrl, second: true).frame(minHeight: 200) }
+            }
+            .frame(minWidth: 420, minHeight: 400)
             if ctrl.showChat {
                 Group {
                     if ctrl.chatAvailable {
@@ -159,6 +164,14 @@ struct ReaderToolbar: View {
             .help(LZ("標記顏色"))
             Toggle(isOn: $ctrl.noteMode) { Image(systemName: "text.bubble") }
                 .toggleStyle(.button).help(LZ("加便利貼：點頁面上的位置"))
+            Toggle(isOn: $ctrl.penMode) { Image(systemName: "pencil.tip") }
+                .toggleStyle(.button).help(LZ("畫筆：在頁面上手寫（用標記顏色；在標記清單刪除）"))
+            Menu {
+                ForEach([0.75, 1.5, 3.0], id: \.self) { w in
+                    Button((ctrl.penWidth == w ? "✓ " : "   ") + (w < 1 ? LZ("細") : w < 2 ? LZ("中") : LZ("粗"))) { ctrl.penWidth = w }
+                }
+            } label: { Image(systemName: "lineweight") }
+                .menuStyle(.borderlessButton).frame(width: 34).help(LZ("筆的粗細"))
             Toggle(isOn: $ctrl.captureMode) { Image(systemName: "crop") }
                 .toggleStyle(.button).help(LZ("框選圖：存進筆記，並複製 PDF 給 Keynote"))
             Divider().frame(height: 16)
@@ -168,7 +181,9 @@ struct ReaderToolbar: View {
             Toggle(isOn: Binding(get: { ctrl.twoUp }, set: { ctrl.setTwoUp($0) })) { Image(systemName: "book") }
                 .toggleStyle(.button).help(LZ("雙頁"))
             Toggle(isOn: Binding(get: { ctrl.dark }, set: { _ in ctrl.toggleDark() })) { Image(systemName: "moon") }
-                .toggleStyle(.button).help(LZ("深色模式（圖保留原色）"))
+                .toggleStyle(.button).help(LZ("深色模式：圖保留原色（在圖上按右鍵可以改）"))
+            Toggle(isOn: $ctrl.split) { Image(systemName: "rectangle.split.1x2") }
+                .toggleStyle(.button).help(LZ("分割：同一篇論文的兩個地方"))
             Divider().frame(height: 16)
             Button { ctrl.briefMe() } label: { Label(LZ("導讀"), systemImage: "sparkles") }
                 .disabled(!ctrl.chatAvailable).help(LZ("Brief me：三行摘要、重要的圖、相關論文"))
@@ -331,16 +346,30 @@ struct ReaderThumbnails: NSViewRepresentable {
 
 struct ReaderPDFRep: NSViewRepresentable {
     @ObservedObject var ctrl: ReaderController
+    /// The split view's second pane: same document and tools; its place is
+    /// not remembered.
+    var second = false
 
     func makeNSView(context: Context) -> ReaderPDFView {
         let v = ReaderPDFView()
         v.autoScales = true
         v.displayMode = .singlePageContinuous
         v.displaysPageBreaks = true
-        v.captureActive = { [weak ctrl] in ctrl?.captureMode ?? false }
-        v.onCapture = { [weak ctrl] r in ctrl?.capture(r) }
+        v.captureActive = { [weak ctrl] in (ctrl?.captureMode ?? false) || (ctrl?.keepMode ?? false) }
+        v.onCapture = { [weak ctrl, weak v] r in
+            guard let ctrl, let v else { return }
+            if ctrl.keepMode { ctrl.keepRegion(r, in: v) } else { ctrl.capture(r, in: v) }
+        }
         v.noteActive = { [weak ctrl] in ctrl?.noteMode ?? false }
         v.onNote = { [weak ctrl] page, p in ctrl?.noteClicked(page: page, point: p) }
+        v.penActive = { [weak ctrl] in ctrl?.penMode ?? false }
+        v.penStyle = { [weak ctrl] in (ctrl?.penWidth ?? 1.5, ctrl?.highlightHex ?? "#ffd400") }
+        v.onStroke = { [weak ctrl] page, pts in ctrl?.strokeDrawn(page: page, points: pts) }
+        v.extraMenuItems = { [weak ctrl] page, p in ctrl?.darkMenuItems(page: page, point: p) ?? [] }
+        if second {
+            ctrl.secondView = v
+            return v
+        }
         let nc = NotificationCenter.default
         context.coordinator.tokens = [
             nc.addObserver(forName: .PDFViewPageChanged, object: v, queue: .main) { [weak ctrl] _ in ctrl?.pageChanged() },

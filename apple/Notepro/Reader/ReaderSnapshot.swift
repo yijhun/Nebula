@@ -171,6 +171,29 @@ enum ReaderSnapshot {
         pump(0.8)
         print("link opened: page \((ctrl.pdfView?.currentPage).flatMap { ctrl.pdfView?.document?.index(for: $0) }.map { $0 + 1 } ?? 0), selection \"\(ctrl.pdfView?.currentSelection?.string ?? "")\"")
 
+        // Pen, split view, and dark mode on a page with raster images.
+        if let pv = ctrl.pdfView, let doc = pv.document,
+           let page = (0..<doc.pageCount).lazy.compactMap({ doc.page(at: $0) }).first(where: { !PageImageRegions.rects(for: $0).isEmpty }) {
+            pv.go(to: page); pump(0.4)
+            let b = page.bounds(for: .cropBox)
+            let pts = stride(from: 0.0, through: 1.0, by: 0.05).map { t in
+                CGPoint(x: b.minX + 80 + 200 * t, y: b.maxY - 120 - 30 * sin(t * 6))
+            }
+            ctrl.strokeDrawn(page: page, points: pts)
+            print("pen: rows with ink \(ctrl.rows.filter { $0.kind == .ink }.count); images on page \(doc.index(for: page) + 1): \(PageImageRegions.rects(for: page).map { "\(Int($0.width))×\(Int($0.height))" })")
+            shot("11-pen")
+            ctrl.split = true
+            pump(1.0)
+            if let s2 = ctrl.secondView, let last = doc.page(at: doc.pageCount - 1) { s2.go(to: last) }
+            print("split: second view \(ctrl.secondView != nil), same document \(ctrl.secondView?.document === doc)")
+            shot("12-split")
+            ctrl.split = false
+            if !ctrl.dark { ctrl.toggleDark() }
+            pv.go(to: page); pump(0.8)
+            shot("13-dark-images")
+            ctrl.toggleDark()
+        }
+
         ctrl.detachCurrent(); session.saveAll()
 
         // The Add sheet, in its own window: empty, then with a proposal
