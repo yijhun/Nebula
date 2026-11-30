@@ -79,7 +79,6 @@ enum ReaderSnapshot {
         let lib = session.library
         print("library tab in front \(session.showLibrary); \(lib.entries.count) papers, \(lib.files.count) other files, projects \(lib.projectTree.map(\.path)), \(lib.tagCounts.count) tags")
         shot("0-library")
-        print("full screen allowed: \(window.collectionBehavior.contains(.fullScreenPrimary) && !window.collectionBehavior.contains(.fullScreenNone)) (behavior \(window.collectionBehavior.rawValue), keys installed \(ctrl.windowForTests === window))")
         if let p = lib.projectTree.first(where: { $0.children != nil }) ?? lib.projectTree.first {
             ctrl.librarySource = .project(p.path)
             pump(0.2)
@@ -135,6 +134,7 @@ enum ReaderSnapshot {
 
         session.selectNext(-1)
         shot("6-switched-tab")
+        print("tab labels: \(session.tabs.map { session.label($0) }); active title \(session.active.map { session.label($0) } ?? "") / \(session.active.flatMap { session.paperTitle($0) } ?? "")")
 
         // To the library tab and back: the paper keeps its page and the
         // annotations made before leaving are saved.

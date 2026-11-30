@@ -162,13 +162,14 @@ final class ReaderController: ObservableObject {
         if !session.showLibrary { showTitle(tab) }
     }
 
-    /// The window's title bar: the paper's title, its citekey underneath.
+    /// The window's title bar: authors and year ("Frau et al. 2014"), the
+    /// paper's title underneath.
     func showTitle(_ tab: ReaderTab?) {
         guard let window else { return }
         guard let tab else { window.title = LZ("論文庫"); window.subtitle = ""; return }
-        if let f = tab.folder, let m = session.store.meta(folder: f), !m.title.isEmpty {
-            window.title = m.title
-            window.subtitle = m.citekey
+        if tab.folder != nil {
+            window.title = session.label(tab)
+            window.subtitle = session.paperTitle(tab) ?? ""
         } else {
             window.title = tab.title; window.subtitle = ""
         }
@@ -514,10 +515,6 @@ final class ReaderController: ObservableObject {
     /// ⌘F finds, ⌘G next match. Paper keys do nothing on the library tab.
     func installKeys(window: NSWindow) {
         self.window = window
-        // A paper reads best on the whole screen: the reader window can go
-        // full screen (green button, ⌃⌘F, or the toolbar button).
-        window.collectionBehavior.remove([.fullScreenNone, .fullScreenAuxiliary])
-        window.collectionBehavior.insert(.fullScreenPrimary)
         showTitle(session.showLibrary ? nil : session.active)
         if let m = keyMonitor { NSEvent.removeMonitor(m) }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak window] e in
@@ -544,8 +541,10 @@ final class ReaderController: ObservableObject {
         }
     }
 
+    /// Full screen (green button, ⌃⌘F, toolbar). It works because the reader
+    /// scene is a principal window (NoteproApp); SwiftUI resets AppKit's
+    /// collection behaviour, so setting it here would not stick.
     func toggleFullScreen() { window?.toggleFullScreen(nil) }
-    var windowForTests: NSWindow? { window }
 
     // MARK: outline
 

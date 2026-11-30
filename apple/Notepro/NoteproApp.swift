@@ -107,6 +107,13 @@ struct NoteproApp: App {
         if let t = focusedTabs { t.open(url) } else { focusedEditor?.open(url) }
     }
 
+    private var readerWindow: some Scene {
+        Window(LZ("論文 Papers"), id: "reader") {
+            ReaderWindowView()
+                .environmentObject(vault)
+        }
+    }
+
     var body: some Scene {
         // A value per window: on current macOS a value-less WindowGroup's
         // openWindow(id:) only re-focuses the existing window; a fresh seed
@@ -337,10 +344,9 @@ struct NoteproApp: App {
         }
 
         // The paper reader: one window with its own tab bar (PAPER-LIBRARY.md §6).
-        Window(LZ("論文 Papers"), id: "reader") {
-            ReaderWindowView()
-                .environmentObject(vault)
-        }
+        // A principal window, so it can go full screen: SwiftUI makes a
+        // `Window` scene an auxiliary window otherwise.
+        readerWindow.windowManagerRole(.principal)
 
         // Live compiled-preview pop-out (read + highlight a PDF → literature note).
         WindowGroup("論文 Paper", id: "pdf", for: URL.self) { $url in

@@ -135,6 +135,25 @@ final class ReaderSession: ObservableObject {
         select(tab.id)
     }
 
+    /// "Frau et al. 2014" for a library paper (authors, else editors, and
+    /// the year), the file name otherwise. Read from meta.json, so tabs
+    /// restored from an older session get it too.
+    private var labels: [String: String] = [:]
+    func label(_ t: ReaderTab) -> String {
+        guard let f = t.folder else { return t.title }
+        if let l = labels[f] { return l }
+        guard let m = store.meta(folder: f) else { return t.title }
+        let who = LibraryEntry.creatorLabel(m.bibliographic.creators)
+        let l = [who, m.year].filter { !$0.isEmpty }.joined(separator: " ")
+        labels[f] = l.isEmpty ? m.citekey : l
+        return labels[f]!
+    }
+
+    /// The paper's title, for the tab's tooltip and the window.
+    func paperTitle(_ t: ReaderTab) -> String? {
+        t.folder.flatMap { store.meta(folder: $0) }.map { LibraryEntry.plain($0.title) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     func openFolder(_ folder: String) {
         open(store.folder(folder).appendingPathComponent("paper.pdf"))
     }
