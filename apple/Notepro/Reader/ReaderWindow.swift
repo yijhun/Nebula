@@ -141,6 +141,7 @@ extension ReaderController {
 
 struct ReaderToolbar: View {
     @ObservedObject var ctrl: ReaderController
+    @Environment(\.openWindow) private var openWindow
     @FocusState private var findFocused: Bool
 
     var body: some View {
@@ -185,6 +186,12 @@ struct ReaderToolbar: View {
                 .toggleStyle(.button).help(LZ("深色模式：圖保留原色（在圖上按右鍵可以改）"))
             Toggle(isOn: $ctrl.split) { Image(systemName: "rectangle.split.1x2") }
                 .toggleStyle(.button).help(LZ("分割：同一篇論文的兩個地方"))
+            Button {
+                FigureGallery.shared.paperFilter = ctrl.session.active?.folder
+                FigureGallery.shared.clearFilters()
+                openWindow(id: "figures")
+            } label: { Image(systemName: "photo.on.rectangle.angled") }
+                .help(LZ("這篇論文的圖（圖庫，⇧⌘F 看全部）"))
             Button { ctrl.toggleFullScreen() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                 .help(LZ("全螢幕（⌃⌘F）"))
             Divider().frame(height: 16)

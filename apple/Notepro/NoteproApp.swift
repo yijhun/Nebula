@@ -86,6 +86,7 @@ enum NebulaMain {
         if CommandLine.arguments.contains("--library-add") { LibraryAdd.runCLI() }
         if CommandLine.arguments.contains("--library-drop-check") { LibraryAdd.dropCheckCLI() }
         if CommandLine.arguments.contains("--reader-image-check") { PageImageRegions.checkCLI() }
+        if CommandLine.arguments.contains("--library-figures") { LibraryFigures.runCLI() }
         if CommandLine.arguments.contains("--open-library") { MainActor.assumeIsolated { AppWindows.pendingRoute = .library } }
         NoteproApp.main()
     }
@@ -335,6 +336,11 @@ struct NoteproApp: App {
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 .disabled(vault.rootURL == nil)
+                Button(LZ("圖庫 Figures")) {
+                    FigureGallery.shared.paperFilter = nil
+                    openWindow(id: "figures")
+                }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
                 Button(LZ("關係圖譜 Graph")) {
                     NotificationCenter.default.post(name: .noteproOpenGraph, object: nil)
                 }
@@ -347,6 +353,13 @@ struct NoteproApp: App {
         // A principal window, so it can go full screen: SwiftUI makes a
         // `Window` scene an auxiliary window otherwise.
         readerWindow.windowManagerRole(.principal)
+
+        // The figure gallery (PAPER-LIBRARY.md §7.4): one window, ⇧⌘F.
+        Window(LZ("圖庫 Figures"), id: "figures") {
+            FigureGalleryView()
+                .environmentObject(vault)
+        }
+        .windowManagerRole(.principal)
 
         // Live compiled-preview pop-out (read + highlight a PDF → literature note).
         WindowGroup("論文 Paper", id: "pdf", for: URL.self) { $url in

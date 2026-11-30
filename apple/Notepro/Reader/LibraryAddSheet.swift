@@ -111,6 +111,7 @@ final class LibraryAddModel: ObservableObject {
                 self.busy = false
                 switch result {
                 case .success(let folder):
+                    LibraryFigures.extractInBackground(folder: folder, store: store)
                     self.onAdded(folder)
                     self.next()
                 case .failure(let e):

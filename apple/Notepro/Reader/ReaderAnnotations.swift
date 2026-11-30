@@ -33,7 +33,10 @@ enum ReaderAnnotations {
         let figs = store.read([LibraryFigure].self,
                               from: store.folder(folder).appendingPathComponent("figures.json")) ?? []
         var regions: [Int: [CGRect]] = [:]
-        for f in figs where f.rect.count == 4 {
+        // Kept in colour: regions someone chose (zotero-figure, the user).
+        // pdffigures2 also finds tables and line plots, which belong dark
+        // with the text; its images are found by PageImageRegions anyway.
+        for f in figs where f.rect.count == 4 && f.source != "pdffigures2" {
             regions[f.page, default: []].append(CGRect(x: f.rect[0], y: f.rect[1],
                                                        width: f.rect[2] - f.rect[0], height: f.rect[3] - f.rect[1]))
         }

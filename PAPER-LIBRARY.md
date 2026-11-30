@@ -476,6 +476,22 @@ Notes and papers each get a Dock icon, and each opens its own window:
   which beats any crop. 15 of 15 sampled papers have a source tarball; whether
   it holds usable figure files is still open. Later phase.
 
+Built 2026-11-30 (`LibraryFigures.swift`): `Nebula --library-figures
+[--apply] [--force] [--only a,b] [--retag]` runs pdffigures2 in batches of
+25 (JSON only, regionless captions kept, `--add-opens` for the JPEG reader
+newer Javas close), retrying a paper alone when its batch times out. It
+merges into `figures.json`: zotero-figure and user regions stay and take
+the caption of a pdffigures2 region over them (73 of the 87 zotero-figure
+regions matched one, which also confirms the coordinates); earlier
+pdffigures2 entries are replaced. Papers run are listed in
+`.import/figures-attempted.json` and not run again. New papers are run in
+the background when added. On the library copy: 334 PDFs in about 7
+minutes, 2930 figures, 726 tables, 546 captions not located; the 1356-page
+textbook and one other paper fail. Dark mode keeps only zotero-figure and
+user regions plus the rasters it detects (§6.1), so tables and line plots
+stay dark. pdffigures2 still lives in `~/Zotero/pdffigures2.jar`; it has to
+move before Zotero's folder is deleted.
+
 ### 7.2 `figures.json`
 
 Per figure: label (`Figure 3`, `Table 1`), caption (cleaned), page, region in
@@ -492,6 +508,13 @@ the figures. The local vision model (`gemma4`) was unreliable for fine types,
 so it gives every figure only a coarse class (sky map / data plot / spectrum /
 schematic / other) at 0.3–0.5 s per figure. How to tag the other half is still
 open.
+
+Built: types, instruments, bands and lines are read from captions with
+whole-word rules (a size like 10¹⁶ cm is not a band, "VLA3" is not the
+VLA, "spectral" is not "spectra"); "Same as Fig. N" inherits Figure N's
+type. `--retag` re-reads every caption without running pdffigures2. About
+40 % of located figures get a type; the vision model's coarse classes are
+not done.
 
 Claude descriptions are written only on demand: when the user asks about a
 figure, captures it, or adds it to a compare board. A description is stored
@@ -528,6 +551,20 @@ subscription.
   side by side, each with its citation. Claude can be asked to compare them,
   and sees all of them. A board can be saved as a note (English, citations
   and page links).
+
+Built 2026-11-30 (`Reader/FigureGallery.swift`): the window (⇧⌘F, View
+menu; a principal window), opened from a reader tab filtered to that paper.
+Search over caption, paper, tags; facets for type, instrument, band and
+line with counts; tables and captions without a region hidden unless
+asked. Each figure: double-click opens the reader at its page; copy PDF
+(Keynote), drag out as PDF, copy citation, add to the compare board, or
+delete a wrong detection. Thumbnails are rendered on a two-thread
+low-priority queue with at most three PDFs open and cached in
+`~/Library/Caches/Nebula/figures`. The compare board is kept between
+launches and saves as a note (English; PNG + PDF per figure in `Assets/`,
+caption, `[@key]`, page link). Not yet: semantic search, asking Claude
+about a figure or the board, the vision model's classes, and fixing a crop
+or marking a missed figure in the reader.
 
 ## 8. Claude in the reader
 
