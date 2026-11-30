@@ -312,6 +312,7 @@ let EN: [String: String] = [
     "在 Zotero 開啟游標引用": "Open citation at cursor in Zotero",
     "在論文庫打開游標引用": "Open citation at cursor in Library",
     // Reader tier 1
+    "全螢幕（⌃⌘F）": "Full Screen (⌃⌘F)",
     "只有論文庫的論文會記住這個設定": "Only library papers remember this setting",
     "這個範圍在深色模式保留原色": "This region keeps its colours in dark mode",
     "這裡不再保留原色": "Stop Keeping Colours Here",

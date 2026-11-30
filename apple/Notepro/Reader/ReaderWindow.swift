@@ -184,6 +184,8 @@ struct ReaderToolbar: View {
                 .toggleStyle(.button).help(LZ("深色模式：圖保留原色（在圖上按右鍵可以改）"))
             Toggle(isOn: $ctrl.split) { Image(systemName: "rectangle.split.1x2") }
                 .toggleStyle(.button).help(LZ("分割：同一篇論文的兩個地方"))
+            Button { ctrl.toggleFullScreen() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                .help(LZ("全螢幕（⌃⌘F）"))
             Divider().frame(height: 16)
             Button { ctrl.briefMe() } label: { Label(LZ("導讀"), systemImage: "sparkles") }
                 .disabled(!ctrl.chatAvailable).help(LZ("Brief me：三行摘要、重要的圖、相關論文"))
@@ -388,13 +390,23 @@ struct ReaderPDFRep: NSViewRepresentable {
     }
 }
 
-/// Hands the hosting NSWindow to a closure once it exists.
+/// Hands the hosting NSWindow to a closure when the view joins it (and
+/// again if it moves to another window).
 struct WindowAccessor: NSViewRepresentable {
     let onWindow: (NSWindow) -> Void
-    func makeNSView(context: Context) -> NSView {
-        let v = NSView()
-        DispatchQueue.main.async { if let w = v.window { onWindow(w) } }
+
+    final class Probe: NSView {
+        var onWindow: ((NSWindow) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let w = window { onWindow?(w) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe {
+        let v = Probe()
+        v.onWindow = onWindow
         return v
     }
-    func updateNSView(_ v: NSView, context: Context) {}
+    func updateNSView(_ v: Probe, context: Context) {}
 }
