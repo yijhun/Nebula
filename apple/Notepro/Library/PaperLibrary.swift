@@ -85,6 +85,9 @@ struct LibraryFigure: Codable, Equatable {
     var bands: [String]? = nil      // "1.3 mm", "230 GHz", "4.5 µm"
     var lines: [String]? = nil      // "CO 2–1", "NH3", "CH3CN"
     var capturedByUser: Bool? = nil
+    /// Coarse class from the local vision model: sky map / data plot /
+    /// spectrum / schematic / other (§7.2).
+    var coarse: String? = nil
     /// Written by Claude on request, kept once written.
     var claudeDescription: String? = nil
 

@@ -62,6 +62,7 @@ enum NebulaMCP {
         - Cite only with citekeys returned by library_search or library_get, written as [@citekey]. Never invent a citekey.
         - If a paper you want to cite is not in the library, find it with ads_search (or arxiv_search), then offer to add it with library_add — the user confirms in a dialog — and cite the key it returns.
         - To check numbers, equations or claims against a paper, read it with library_fulltext rather than relying on memory.
+        - To look at a figure use library_figure; when you have described one, save the description with library_figure_note.
         """
     }
 
@@ -124,6 +125,11 @@ enum NebulaMCP {
         case "tools/call":
             let name = params["name"] as? String ?? ""
             let args = params["arguments"] as? [String: Any] ?? [:]
+            if name == "library_figure" {
+                let (content, isError) = libraryFigure(args)
+                reply(id, result: ["content": content, "isError": isError])
+                return
+            }
             if name.hasPrefix("reader_"), let folder = paperFolder {
                 let (content, isError) = ReaderMCPTools.call(name, args, folder: folder)
                 reply(id, result: ["content": content, "isError": isError])
@@ -165,6 +171,12 @@ enum NebulaMCP {
         ["name": "arxiv_search",
          "description": "Search arXiv by keywords. Returns arXiv ids and abstracts.",
          "inputSchema": schema(["query": str], required: ["query"])],
+        ["name": "library_figure",
+         "description": "Look at one figure of a library paper: its image, caption and tags. figure is the label, e.g. \"Figure 3\" or \"Fig. 3\".",
+         "inputSchema": schema(["citekey": str, "figure": str], required: ["citekey", "figure"])],
+        ["name": "library_figure_note",
+         "description": "Save a short English description of a figure (what it shows, axes, key result) so the user's figure gallery keeps it. Use after looking at it with library_figure.",
+         "inputSchema": schema(["citekey": str, "figure": str, "description": str], required: ["citekey", "figure", "description"])],
         ["name": "library_add",
          "description": "Add papers to the user's paper library. Identifiers: ADS bibcodes, DOIs, arXiv ids, or URLs containing one. The user is shown the list and must confirm; arXiv PDFs are downloaded. Returns the citekeys (the existing key when the paper is already there).",
          "inputSchema": schema(["identifiers": strs, "reason": str], required: ["identifiers"])],
@@ -227,6 +239,8 @@ enum NebulaMCP {
             }
         case "library_add":
             add(a, done)
+        case "library_figure_note":
+            done(figureNote(a), false)
         default:
             done("Unknown tool \(name)", true)
         }
@@ -258,6 +272,52 @@ enum NebulaMCP {
             if p <= to { text += "\n\n[truncated after page \(p - 1) of \(n); ask for page_from=\(p) to continue]" }
             done(text, false)
         }
+    }
+
+    // MARK: figures
+
+    private static func figureFolder(_ key: String) -> String? { LibraryCatalog.shared.current().paper(key)?.folder }
+
+    private static func sameLabel(_ a: String, _ b: String) -> Bool {
+        func n(_ s: String) -> String {
+            s.lowercased().replacingOccurrences(of: ".", with: "").replacingOccurrences(of: "fig ", with: "figure ")
+                .trimmingCharacters(in: .whitespaces)
+        }
+        return n(a) == n(b)
+    }
+
+    /// The figure's image and caption, from any library paper.
+    private static func libraryFigure(_ a: [String: Any]) -> ([[String: Any]], Bool) {
+        let key = a["citekey"] as? String ?? "", label = a["figure"] as? String ?? ""
+        guard let folder = figureFolder(key) else { return ([["type": "text", "text": "[@\(key)] is not in the library."]], true) }
+        let store = LibraryCatalog.shared.store
+        var (content, isError) = ReaderMCPTools.call("reader_figure", ["label": label], folder: store.folder(folder))
+        if !isError, let f = (store.read([LibraryFigure].self, from: store.folder(folder).appendingPathComponent("figures.json")) ?? [])
+            .first(where: { sameLabel($0.label, label) }) {
+            let tags = [f.types, f.instruments, f.bands, f.lines].compactMap { $0 }.flatMap { $0 } + [f.coarse].compactMap { $0 }
+            var extra = "[@\(key)]"
+            if !tags.isEmpty { extra += " tags: " + tags.joined(separator: ", ") }
+            if let d = f.claudeDescription { extra += "\nSaved description: \(d)" }
+            content.insert(["type": "text", "text": extra], at: 0)
+        }
+        isError = isError || content.isEmpty
+        return (content, isError)
+    }
+
+    private static func figureNote(_ a: [String: Any]) -> String {
+        let key = a["citekey"] as? String ?? "", label = a["figure"] as? String ?? ""
+        let text = (a["description"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let folder = figureFolder(key), !text.isEmpty else { return "Nothing saved: unknown citekey or empty description." }
+        let store = LibraryCatalog.shared.store
+        let url = store.folder(folder).appendingPathComponent("figures.json")
+        var figs = store.read([LibraryFigure].self, from: url) ?? []
+        guard let i = figs.firstIndex(where: { sameLabel($0.label, label) }) else {
+            return "No \(label) in [@\(key)]. Known: \(figs.map(\.label).joined(separator: ", "))"
+        }
+        figs[i].claudeDescription = String(text.prefix(2000))
+        try? store.write(figs, to: url)
+        LibraryAdd.notifyChanged()
+        return "Saved the description of \(figs[i].label) in [@\(key)]."
     }
 
     // MARK: library_add

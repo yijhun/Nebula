@@ -47,6 +47,16 @@ enum ReaderAnnotations {
         markClean(doc)
     }
 
+    /// Re-reads figures.json after a figure is drawn, for dark mode.
+    static func reloadFigureRegions(_ doc: PDFDocument, folder: String, store: PaperLibraryStore) {
+        let figs = store.read([LibraryFigure].self, from: store.folder(folder).appendingPathComponent("figures.json")) ?? []
+        var regions: [Int: [CGRect]] = [:]
+        for f in figs where f.rect.count == 4 && f.source != "pdffigures2" {
+            regions[f.page, default: []].append(rect(f.rect))
+        }
+        ReaderPage.setFigures(regions, for: doc)
+    }
+
     /// One LibraryAnnotation → one PDFAnnotation per rect (highlight) or path set (ink).
     static func add(_ a: LibraryAnnotation, to doc: PDFDocument) {
         guard let page = doc.page(at: a.page) else { return }

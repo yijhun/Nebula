@@ -176,6 +176,8 @@ struct ReaderToolbar: View {
                 .menuStyle(.borderlessButton).frame(width: 34).help(LZ("筆的粗細"))
             Toggle(isOn: $ctrl.captureMode) { Image(systemName: "crop") }
                 .toggleStyle(.button).help(LZ("框選圖：存進筆記，並複製 PDF 給 Keynote"))
+            Toggle(isOn: $ctrl.markMode) { Image(systemName: "rectangle.dashed.badge.record") }
+                .toggleStyle(.button).help(LZ("標出圖：把漏抓的圖或更好的範圍加進圖庫"))
             Divider().frame(height: 16)
             Button { ctrl.zoom(-1) } label: { Image(systemName: "minus.magnifyingglass") }.help(LZ("縮小"))
             Button { ctrl.zoom(0) } label: { Image(systemName: "arrow.left.and.right") }.help(LZ("符合寬度"))
@@ -365,10 +367,12 @@ struct ReaderPDFRep: NSViewRepresentable {
         v.autoScales = true
         v.displayMode = .singlePageContinuous
         v.displaysPageBreaks = true
-        v.captureActive = { [weak ctrl] in (ctrl?.captureMode ?? false) || (ctrl?.keepMode ?? false) }
+        v.captureActive = { [weak ctrl] in (ctrl?.captureMode ?? false) || (ctrl?.keepMode ?? false) || (ctrl?.markMode ?? false) }
         v.onCapture = { [weak ctrl, weak v] r in
             guard let ctrl, let v else { return }
-            if ctrl.keepMode { ctrl.keepRegion(r, in: v) } else { ctrl.capture(r, in: v) }
+            if ctrl.markMode { ctrl.markFigure(r, in: v) }
+            else if ctrl.keepMode { ctrl.keepRegion(r, in: v) }
+            else { ctrl.capture(r, in: v) }
         }
         v.noteActive = { [weak ctrl] in ctrl?.noteMode ?? false }
         v.onNote = { [weak ctrl] page, p in ctrl?.noteClicked(page: page, point: p) }

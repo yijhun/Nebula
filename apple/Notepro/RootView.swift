@@ -222,6 +222,16 @@ struct RootView: View {
         v.onReceive(NotificationCenter.default.publisher(for: .noteproRequestNoteList)) { _ in
             broadcastNoteList()
         }
+        .onReceive(command(.noteproAskClaude)) { note in
+            guard let prompt = note.userInfo?["prompt"] as? String else { return }
+            AppWindows.showNotes()
+            let wasOpen = showClaudePane
+            showClaudePane = true
+            // A pane just opened needs a moment for its chat page to load.
+            DispatchQueue.main.asyncAfter(deadline: .now() + (wasOpen ? 0.1 : 1.5)) {
+                ChatController.shared.submit(prompt)
+            }
+        }
         .onReceive(command(.noteproOpenFileURL)) { note in
             guard let url = note.userInfo?["url"] as? URL else { return }
             selection = [url]; tabs.open(url)

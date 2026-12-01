@@ -420,6 +420,24 @@ enum LibraryFigures {
         let store = PaperLibraryStore(root: value("--library").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? PaperLibraryStore.defaultRoot)
         guard FigureExtractor.hasPdfFigures2 else { print("pdffigures2 or Java not found"); exit(2) }
         let apply = args.contains("--apply")
+        if args.contains("--classify") {
+            guard FigureVision.available else { print("Ollama with \(FigureVision.model) is not running"); exit(2) }
+            let limit = value("--limit").flatMap { Int($0) } ?? .max
+            let t0 = Date()
+            let r = FigureVision.classify(store: store, apply: apply, limit: limit) { n in if n % 50 == 0 { print("  \(n)") } }
+            print(String(format: "Classified %d figures in %d papers (%d failed) in %.0f s. %@", r.classified, r.papers, r.failed,
+                         Date().timeIntervalSince(t0), apply ? "Written." : "Dry run: nothing changed."))
+            exit(0)
+        }
+        if args.contains("--embed") {
+            let figs = store.allPapers().flatMap { store.read([LibraryFigure].self, from: store.folder($0.folder).appendingPathComponent("figures.json")) ?? [] }
+            let t0 = Date()
+            do {
+                try FigureEmbeddings.shared.update(figs) { d, t in if d % 640 == 0 || d == t { print("  \(d)/\(t)") } }
+                print(String(format: "Caption vectors up to date (%.0f s).", Date().timeIntervalSince(t0)))
+                exit(0)
+            } catch { print("Embedding failed: \(error.localizedDescription)"); exit(1) }
+        }
         if args.contains("--retag") {
             let r = retag(store: store, apply: apply)
             try? markdown(r, applied: apply).write(to: store.importDir.appendingPathComponent("figures-report.md"), atomically: true, encoding: .utf8)
@@ -439,11 +457,13 @@ enum LibraryFigures {
         exit(r.failed.count == r.papers && r.papers > 0 ? 1 : 0)
     }
 
-    /// For a paper just added: its figures, in the background.
+    /// For a paper just added: its figures, then their classes from the
+    /// vision model when Ollama is running, in the background.
     static func extractInBackground(folder: String, store: PaperLibraryStore) {
         guard FigureExtractor.hasPdfFigures2 else { return }
         DispatchQueue.global(qos: .utility).async {
             process(store: store, apply: true, only: [folder])
+            if FigureVision.available { FigureVision.classify(store: store, apply: true, only: [folder]) }
         }
     }
 }
