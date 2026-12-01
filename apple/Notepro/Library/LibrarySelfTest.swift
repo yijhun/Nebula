@@ -302,6 +302,11 @@ enum LibrarySelfTest {
                   "\"Same as Fig. 2\" inherits Figure 2's type (got \(String(describing: inherit[1].types)), \(String(describing: inherit[1].lines)))")
             check(LibraryFigures.bands("Figure 6. Column density of 10¹⁶ cm⁻² at 230 GHz.") == ["230 GHz"], "a size like 10¹⁶ cm is not a band")
 
+            print("Figure classes from the vision model (offline)")
+            check(FigureVision.parse("Sky map.") == "sky map" && FigureVision.parse("spectrum") == "spectrum"
+                  && FigureVision.parse("A data plot") == "data plot" && FigureVision.parse("schematic") == "schematic"
+                  && FigureVision.parse("hmm") == nil, "the model's answer is read as one of five classes")
+
             print("Adding papers")
             check(LibraryAdd.parse("https://arxiv.org/abs/2101.01234v2") == .arxiv("2101.01234"), "arXiv abstract URL")
             check(LibraryAdd.parse("arXiv:astro-ph/0108022") == .arxiv("astro-ph/0108022"), "old-style arXiv id")
@@ -355,6 +360,20 @@ enum LibrarySelfTest {
             try LibraryAdd.commit(attach, store: store, net: nil, downloadPDF: false)
             check(store.meta(folder: newFolder)?.pdf == "paper.pdf" && store.allPapers().filter { $0.meta.citekey.hasPrefix("quux") }.count == 1,
                   "…and only its PDF is added")
+            // Classes are written for located figures only, tables left out.
+            try store.write([LibraryFigure(label: "Figure 1", page: 0, rect: [10, 10, 200, 200], source: "pdffigures2"),
+                             LibraryFigure(label: "Table 1", page: 0, rect: [10, 300, 200, 400], source: "pdffigures2"),
+                             LibraryFigure(label: "Figure 2", page: 0, rect: [], source: "pdffigures2")],
+                            to: libRoot.appendingPathComponent("\(newFolder)/figures.json"))
+            var asks = 0
+            let cls = FigureVision.classify(store: store, apply: true, only: [newFolder], ask: { png in
+                asks += 1; return png.count > 100 ? "Sky map" : "?" })
+            let classed = store.read([LibraryFigure].self, from: libRoot.appendingPathComponent("\(newFolder)/figures.json")) ?? []
+            check(cls.classified == 1 && asks == 1 && classed.first { $0.label == "Figure 1" }?.coarse == "sky map"
+                  && classed.first { $0.label == "Table 1" }?.coarse == nil,
+                  "a located figure gets a class from its image; tables and unlocated ones are skipped")
+            let classAgain = FigureVision.classify(store: store, apply: true, only: [newFolder], ask: { _ in asks += 1; return "other" })
+            check(classAgain.classified == 0 && asks == 1, "a figure that has a class is not asked again")
             let html = libRoot.appendingPathComponent("../notpdf.pdf").standardizedFileURL
             try Data("<html>".utf8).write(to: html)
             var badPDF = false

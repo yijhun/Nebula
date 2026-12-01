@@ -42,6 +42,14 @@ final class FigureGallery: ObservableObject {
     @Published var instruments = Set<String>()
     @Published var bands = Set<String>()
     @Published var lines = Set<String>()
+    @Published var coarse = Set<String>()
+    /// Search by meaning (caption embeddings) instead of by words.
+    @Published var byMeaning = UserDefaults.standard.bool(forKey: "figureSearchByMeaning") {
+        didSet { UserDefaults.standard.set(byMeaning, forKey: "figureSearchByMeaning"); meaning = nil }
+    }
+    /// Similarities for the last meaning search, by caption hash.
+    @Published private(set) var meaning: (query: String, scores: [UInt64: Float])?
+    @Published private(set) var meaningBusy = false
     @Published var showTables = false
     @Published var showUnlocated = false
     @Published var selection: String?
@@ -88,7 +96,7 @@ final class FigureGallery: ObservableObject {
                 let id = "\(p.folder)|\(f.page)|\(f.label)|\(Int(f.rect.first ?? -1))"
                 let hay = [paperHay, f.label, f.caption, (f.types ?? []).joined(separator: " "),
                            (f.instruments ?? []).joined(separator: " "), (f.bands ?? []).joined(separator: " "),
-                           (f.lines ?? []).joined(separator: " ")].joined(separator: " ").lowercased()
+                           (f.lines ?? []).joined(separator: " "), f.coarse ?? "", f.claudeDescription ?? ""].joined(separator: " ").lowercased()
                 out.append(GalleryFigure(id: id, folder: p.folder, fig: f, citekey: m.citekey,
                                          cite: cite.isEmpty ? m.citekey : cite, year: m.year,
                                          paperTitle: LibraryEntry.plain(m.title), pdf: pdf, haystack: hay))
@@ -110,12 +118,40 @@ final class FigureGallery: ObservableObject {
 
     var shown: [GalleryFigure] {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
-        return base.filter { g in
-            words.allSatisfy { g.haystack.contains($0) }
+        let useMeaning = byMeaning && !words.isEmpty && meaning?.query == query
+        let scores = meaning?.scores ?? [:]
+        func score(_ g: GalleryFigure) -> Float { scores[FigureEmbeddings.hash(FigureEmbeddings.text(g.fig))] ?? 0 }
+        let filtered = base.filter { g in
+            (useMeaning ? score(g) >= 0.5 : words.allSatisfy { g.haystack.contains($0) })
+                && (coarse.isEmpty || coarse.contains(g.fig.coarse ?? ""))
                 && (types.isEmpty || !types.isDisjoint(with: g.fig.types ?? []))
                 && (instruments.isEmpty || !instruments.isDisjoint(with: g.fig.instruments ?? []))
                 && (bands.isEmpty || !bands.isDisjoint(with: g.fig.bands ?? []))
                 && (lines.isEmpty || !lines.isDisjoint(with: g.fig.lines ?? []))
+        }
+        return useMeaning ? Array(filtered.sorted { score($0) > score($1) }.prefix(200)) : filtered
+    }
+
+    /// Return in the search field with "by meaning" on: embeds what the
+    /// library's captions still lack (once), then ranks by similarity.
+    func runMeaningSearch() {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard byMeaning, !q.isEmpty, !meaningBusy else { return }
+        meaningBusy = true
+        let figs = items.map(\.fig)
+        let missing = FigureEmbeddings.shared.missing(figs)
+        status = missing > 0 ? String(format: LZ("第一次：替 %d 個圖說建立語意索引…"), missing) : ""
+        Task.detached(priority: .userInitiated) {
+            do {
+                try FigureEmbeddings.shared.update(figs)
+                let s = try FigureEmbeddings.shared.scores(query: q)
+                await MainActor.run { self.meaning = (q, s); self.meaningBusy = false; self.status = "" }
+            } catch {
+                await MainActor.run {
+                    self.meaningBusy = false
+                    self.status = LZ("需要 Ollama 和 nomic-embed-text 才能依意思搜尋")
+                }
+            }
         }
     }
 
@@ -126,8 +162,40 @@ final class FigureGallery: ObservableObject {
         return c.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(limit).map { ($0.key, $0.value) }
     }
 
-    var hasFilters: Bool { !types.isEmpty || !instruments.isEmpty || !bands.isEmpty || !lines.isEmpty || !query.isEmpty }
-    func clearFilters() { types = []; instruments = []; bands = []; lines = []; query = "" }
+    var hasFilters: Bool { !types.isEmpty || !instruments.isEmpty || !bands.isEmpty || !lines.isEmpty || !coarse.isEmpty || !query.isEmpty }
+    func clearFilters() { types = []; instruments = []; bands = []; lines = []; coarse = []; query = "" }
+
+    /// Classes from the vision model with counts.
+    func coarseCounts() -> [(String, Int)] {
+        var c: [String: Int] = [:]
+        for g in base { if let v = g.fig.coarse { c[v, default: 0] += 1 } }
+        return FigureVision.classes.compactMap { k in c[k].map { (k, $0) } }
+    }
+
+    // MARK: Claude
+
+    /// Asks Claude in the notes window's chat to look at these figures (it
+    /// sees them through library_figure) and save what it finds.
+    func askClaude(_ figs: [GalleryFigure], question: String? = nil) {
+        guard !figs.isEmpty else { return }
+        let list = figs.map { "- [@\($0.citekey)] \($0.fig.label) (p. \($0.pageNumber))" }.joined(separator: "\n")
+        let ask: String
+        if figs.count == 1 {
+            ask = question ?? "Look at this figure with library_figure and explain what it shows: the axes or coordinates, what is plotted, and the main result. Then save a 2–3 sentence description with library_figure_note."
+        } else {
+            ask = question ?? "Look at each of these figures with library_figure and compare them: what each shows, how the data, resolution and results differ, and what they say together. Cite each as [@citekey]. Save a 2–3 sentence description of each with library_figure_note."
+        }
+        NotificationCenter.default.post(name: .noteproAskClaude, object: nil,
+                                        userInfo: ["prompt": "\(ask)\n\n\(list)"])
+    }
+
+    // MARK: fixing a figure in the reader
+
+    /// Opens the reader at the figure's page, ready to drag its region.
+    func locateInReader(_ g: GalleryFigure) {
+        ReaderSession.shared.figureToMark = .init(folder: g.folder, label: g.fig.label, caption: g.fig.caption)
+        open(g)
+    }
 
     func figure(_ id: String?) -> GalleryFigure? { id.flatMap { i in items.first { $0.id == i } } }
     var boardFigures: [GalleryFigure] { board.compactMap { figure($0) } }
@@ -369,12 +437,34 @@ struct FigureGalleryView: View {
                 Toggle(LZ("包含表格"), isOn: $gallery.showTables)
                 Toggle(LZ("包含沒框出位置的圖"), isOn: $gallery.showUnlocated)
             }
+            let coarse = gallery.coarseCounts()
+            if !coarse.isEmpty {
+                Section(LZ("影像模型分類")) {
+                    ForEach(coarse, id: \.0) { value, n in
+                        facetRow(value, n, gallery.coarse.contains(value)) {
+                            if gallery.coarse.contains(value) { gallery.coarse.remove(value) } else { gallery.coarse.insert(value) }
+                        }
+                    }
+                }
+            }
             facet(LZ("類型"), \.types, $gallery.types)
             facet(LZ("儀器"), \.instruments, $gallery.instruments)
             facet(LZ("波段"), \.bands, $gallery.bands)
             facet(LZ("譜線"), \.lines, $gallery.lines)
         }
         .listStyle(.sidebar)
+    }
+
+    private func facetRow(_ value: String, _ n: Int, _ on: Bool, _ toggle: @escaping () -> Void) -> some View {
+        Button(action: toggle) {
+            HStack {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Color.accentColor : Color.secondary)
+                Text(value).lineLimit(1)
+                Spacer()
+                Text("\(n)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     private func facet(_ title: String, _ key: KeyPath<LibraryFigure, [String]?>, _ chosen: Binding<Set<String>>) -> some View {
@@ -402,8 +492,10 @@ struct FigureGalleryView: View {
         HStack(spacing: 8) {
             HStack(spacing: 4) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(LZ("搜尋圖說、論文、儀器、譜線…"), text: $gallery.query)
+                TextField(gallery.byMeaning ? LZ("依意思搜尋圖說（按 Return）") : LZ("搜尋圖說、論文、儀器、譜線…"), text: $gallery.query)
                     .textFieldStyle(.plain).focused($searchFocused)
+                    .onSubmit { gallery.runMeaningSearch() }
+                if gallery.meaningBusy { ProgressView().controlSize(.small) }
                 if !gallery.query.isEmpty {
                     Button { gallery.query = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.borderless).foregroundStyle(.secondary)
@@ -418,6 +510,9 @@ struct FigureGalleryView: View {
                 }
                 .help(LZ("只看這篇論文的圖；按一下看整個論文庫"))
             }
+            Toggle(LZ("依意思"), isOn: $gallery.byMeaning)
+                .toggleStyle(.button)
+                .help(LZ("用語意搜尋圖說（本機 nomic-embed-text），按 Return 執行"))
             if gallery.hasFilters { Button(LZ("清除篩選")) { gallery.clearFilters() } }
             Text("\(gallery.shown.count) \(LZ("張"))").font(.caption).foregroundStyle(.secondary).monospacedDigit()
             if gallery.loading { ProgressView().controlSize(.small) }
@@ -470,6 +565,8 @@ struct FigureGalleryView: View {
         Button(LZ("複製出處")) { gallery.copyCitation(g) }
         Button(gallery.board.contains(g.id) ? LZ("從比較板移除") : LZ("加到比較板")) { gallery.toggleBoard(g) }
         Button(LZ("只看這篇論文的圖")) { gallery.paperFilter = g.folder }
+        Button(LZ("問 Claude 這張圖")) { gallery.askClaude([g]) }
+        Button(g.fig.located ? LZ("在閱讀器重新框這張圖") : LZ("在閱讀器框出這張圖")) { gallery.locateInReader(g) }
         Divider()
         Button(LZ("這不是圖（刪除）"), role: .destructive) { gallery.delete(g) }
     }
@@ -503,10 +600,20 @@ struct FigureGalleryView: View {
                     tagRow(LZ("儀器"), g.fig.instruments)
                     tagRow(LZ("波段"), g.fig.bands)
                     tagRow(LZ("譜線"), g.fig.lines)
+                    tagRow(LZ("分類"), g.fig.coarse.map { [$0] })
+                    if let d = g.fig.claudeDescription {
+                        Text("Claude: \(d)").font(.callout).padding(6)
+                            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+                            .textSelection(.enabled)
+                    }
                     HStack {
                         Button(LZ("打開")) { gallery.open(g) }.keyboardShortcut(.defaultAction)
                         Button(LZ("複製 PDF")) { gallery.copyPDF(g) }.disabled(!g.fig.located)
                         Button(gallery.board.contains(g.id) ? LZ("移出比較板") : LZ("加到比較板")) { gallery.toggleBoard(g) }
+                    }
+                    HStack {
+                        Button(LZ("問 Claude")) { gallery.askClaude([g]) }
+                        Button(g.fig.located ? LZ("重新框") : LZ("在閱讀器框出")) { gallery.locateInReader(g) }
                     }
                     if !gallery.status.isEmpty { Text(gallery.status).font(.caption).foregroundStyle(.secondary) }
                 }
@@ -534,6 +641,8 @@ struct FigureGalleryView: View {
                 Text(LZ("比較板")).font(.headline)
                 Text("\(gallery.board.count)").foregroundStyle(.secondary)
                 Spacer()
+                Button(LZ("請 Claude 比較")) { gallery.askClaude(gallery.boardFigures) }
+                    .disabled(gallery.board.count < 2)
                 Button(LZ("存成筆記")) {
                     if let url = gallery.saveBoard(vault: vault.rootURL) {
                         vault.refresh()
@@ -573,4 +682,6 @@ struct FigureGalleryView: View {
 extension Notification.Name {
     /// Open this file (userInfo["url"]) in the notes window.
     static let noteproOpenFileURL = Notification.Name("NoteproOpenFileURL")
+    /// Send this prompt (userInfo["prompt"]) to the notes window's Claude.
+    static let noteproAskClaude = Notification.Name("NoteproAskClaude")
 }

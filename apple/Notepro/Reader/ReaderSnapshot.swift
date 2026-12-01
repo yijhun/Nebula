@@ -230,6 +230,13 @@ enum ReaderSnapshot {
         print("moment maps: \(moments.count); board \(gallery.boardFigures.map { "\($0.cite) \($0.fig.label)" })")
         galleryShot("15-gallery-moment-maps")
         gallery.board = []; gallery.clearFilters()
+        gallery.byMeaning = true
+        gallery.query = "magnetic field morphology from dust polarization"
+        gallery.runMeaningSearch()
+        for _ in 0..<120 where gallery.meaningBusy { pump(0.25) }
+        print("by meaning: \(gallery.shown.prefix(5).map { "\($0.cite) \($0.fig.label): \($0.fig.caption.prefix(60))" })")
+        galleryShot("16-gallery-meaning")
+        gallery.byMeaning = false; gallery.clearFilters()
 
         // The Add sheet, in its own window: empty, then with a proposal
         // (an invented paper; nothing is looked up or written).

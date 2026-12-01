@@ -20,21 +20,28 @@ final class ReaderController: ObservableObject {
         didSet { UserDefaults.standard.set(highlightHex, forKey: "readerHighlight") }
     }
     @Published var noteMode = false {
-        didSet { if noteMode { penMode = false; captureMode = false; keepMode = false } }
+        didSet { if noteMode { penMode = false; captureMode = false; keepMode = false; markMode = false } }
     }
     @Published var captureMode = false {
-        didSet { if captureMode { penMode = false; noteMode = false; keepMode = false } }
+        didSet { if captureMode { penMode = false; noteMode = false; keepMode = false; markMode = false } }
     }
     /// Drawing ink with the pen (PAPER-LIBRARY.md §6.1).
     @Published var penMode = false {
-        didSet { if penMode { noteMode = false; captureMode = false; keepMode = false } }
+        didSet { if penMode { noteMode = false; captureMode = false; keepMode = false; markMode = false } }
     }
     @Published var penWidth = UserDefaults.standard.object(forKey: "readerPenWidth") as? Double ?? 1.5 {
         didSet { UserDefaults.standard.set(penWidth, forKey: "readerPenWidth") }
     }
     /// Dragging out a region to keep in colour in dark mode.
     @Published var keepMode = false {
-        didSet { if keepMode { penMode = false; noteMode = false; captureMode = false } }
+        didSet { if keepMode { penMode = false; noteMode = false; captureMode = false; markMode = false } }
+    }
+    /// Dragging out a figure's region (a missed figure, or a better crop).
+    @Published var markMode = false {
+        didSet {
+            if markMode { penMode = false; noteMode = false; captureMode = false; keepMode = false }
+            else { session.figureToMark = nil }
+        }
     }
     /// A second view of the same paper (two places at once).
     @Published var split = false {
@@ -117,6 +124,11 @@ final class ReaderController: ObservableObject {
             self?.status = LZ("已送進筆記")
         }
         chat.onTurnEnd = { [weak self] in self?.loadSuggestions() }
+        session.$figureToMark.compactMap { $0 }.receive(on: RunLoop.main)
+            .sink { [weak self] m in
+                self?.markMode = true
+                self?.status = String(format: LZ("框出 %@：在頁面上拖一個框"), m.label)
+            }.store(in: &bag)
         NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
             .sink { [weak self] _ in self?.detachCurrent(); self?.session.saveAll() }.store(in: &bag)
     }
@@ -349,6 +361,51 @@ final class ReaderController: ObservableObject {
         guard let d = page.document else { return }
         ReaderAnnotations.addInk(points: points, page: d.index(for: page), width: penWidth, hex: highlightHex, doc: d)
         annotationsChanged()
+    }
+
+    // MARK: marking a figure
+
+    /// A dragged region becomes a figure in figures.json (source "user"):
+    /// the gallery's figure when it sent one, else a label the user types.
+    /// An old region or "not located" entry with that label is replaced.
+    func markFigure(_ viewRect: CGRect, in view: PDFView) {
+        guard let doc = view.document, let folder = session.active?.folder,
+              let page = view.page(for: CGPoint(x: viewRect.midX, y: viewRect.midY), nearest: true) else {
+            markMode = false; status = LZ("只有論文庫的論文可以標出圖"); return
+        }
+        let r = view.convert(viewRect, to: page)
+        guard r.width > 12, r.height > 12 else { status = LZ("框選範圍太小"); return }
+        let url = session.store.folder(folder).appendingPathComponent("figures.json")
+        var figs = session.store.read([LibraryFigure].self, from: url) ?? []
+        let target = session.figureToMark.flatMap { $0.folder == folder ? $0 : nil }
+        var label = target?.label ?? ""
+        if label.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = LZ("這張圖的名稱")
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+            let used = Set(figs.map(\.label))
+            field.stringValue = (1...99).lazy.map { "Figure \($0)" }.first { !used.contains($0) } ?? "Figure"
+            alert.accessoryView = field
+            alert.addButton(withTitle: LZ("加入")); alert.addButton(withTitle: LZ("取消"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            label = field.stringValue.trimmingCharacters(in: .whitespaces)
+            guard !label.isEmpty else { return }
+        }
+        let old = figs.first { $0.label == label }
+        figs.removeAll { $0.label == label }
+        var f = LibraryFigure(label: label, page: doc.index(for: page), rect: ReaderAnnotations.array(r), source: "user",
+                              caption: target?.caption.isEmpty == false ? target!.caption : (old?.caption ?? ""))
+        f.claudeDescription = old?.claudeDescription
+        f.coarse = old?.coarse
+        figs.append(f)
+        figs = LibraryFigures.tagged(figs.sorted { ($0.page, -($0.rect.last ?? 0)) < ($1.page, -($1.rect.last ?? 0)) })
+        try? session.store.write(figs, to: url)
+        // Regions the user drew keep their colours in dark mode.
+        ReaderAnnotations.reloadFigureRegions(doc, folder: folder, store: session.store)
+        redrawPages()
+        LibraryAdd.notifyChanged()
+        markMode = false
+        status = String(format: LZ("已存成 %@，圖庫會顯示它"), label)
     }
 
     // MARK: dark mode regions

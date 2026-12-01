@@ -31,7 +31,20 @@ enum FigureExtractor {
 
     static var zoteroDir: URL { URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Zotero") }
     static var pluginResults: URL { zoteroDir.appendingPathComponent("zotero-figure/results") }
-    static var pdfFigures2Jar: URL { zoteroDir.appendingPathComponent("pdffigures2.jar") }
+    /// Nebula's own copy of pdffigures2 (Application Support/Nebula), so
+    /// deleting the Zotero folder does not stop figure extraction. The first
+    /// use copies the one in ~/Zotero there.
+    static var pdfFigures2Jar: URL {
+        let fm = FileManager.default
+        let own = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Nebula/pdffigures2.jar")
+        let zotero = zoteroDir.appendingPathComponent("pdffigures2.jar")
+        if !fm.fileExists(atPath: own.path), fm.fileExists(atPath: zotero.path) {
+            try? fm.createDirectory(at: own.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? fm.copyItem(at: zotero, to: own)
+        }
+        return fm.fileExists(atPath: own.path) ? own : zotero
+    }
 
     static var hasPdfFigures2: Bool {
         FileManager.default.fileExists(atPath: pdfFigures2Jar.path) && javaPath != nil

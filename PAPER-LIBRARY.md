@@ -489,8 +489,9 @@ the background when added. On the library copy: 334 PDFs in about 7
 minutes, 2930 figures, 726 tables, 546 captions not located; the 1356-page
 textbook and one other paper fail. Dark mode keeps only zotero-figure and
 user regions plus the rasters it detects (§6.1), so tables and line plots
-stay dark. pdffigures2 still lives in `~/Zotero/pdffigures2.jar`; it has to
-move before Zotero's folder is deleted.
+stay dark. pdffigures2 is copied on first use to `~/Library/Application
+Support/Nebula/pdffigures2.jar`, so deleting the Zotero folder does not stop
+extraction.
 
 ### 7.2 `figures.json`
 
@@ -513,8 +514,17 @@ Built: types, instruments, bands and lines are read from captions with
 whole-word rules (a size like 10¹⁶ cm is not a band, "VLA3" is not the
 VLA, "spectral" is not "spectra"); "Same as Fig. N" inherits Figure N's
 type. `--retag` re-reads every caption without running pdffigures2. About
-40 % of located figures get a type; the vision model's coarse classes are
-not done.
+40 % of located figures get a type.
+
+Coarse classes (built 2026-12-01, `FigureAI.swift`): `--library-figures
+--classify [--limit N] [--apply]` sends each located figure (not tables)
+at up to 768 px to the local vision model (`gemma4`, temperature 0) and
+stores one of sky map / data plot / spectrum / schematic / other as
+`coarse`. Measured about 1.9 s per figure on this Mac, so the library takes
+about 1.5 hours; it writes paper by paper and skips figures that have a
+class, so it can be stopped and resumed. New papers are classified after
+extraction when Ollama runs. On 50 figures roughly three in four were
+right, as in the spike.
 
 Claude descriptions are written only on demand: when the user asks about a
 figure, captures it, or adds it to a compare board. A description is stored
@@ -562,9 +572,24 @@ delete a wrong detection. Thumbnails are rendered on a two-thread
 low-priority queue with at most three PDFs open and cached in
 `~/Library/Caches/Nebula/figures`. The compare board is kept between
 launches and saves as a note (English; PNG + PDF per figure in `Assets/`,
-caption, `[@key]`, page link). Not yet: semantic search, asking Claude
-about a figure or the board, the vision model's classes, and fixing a crop
-or marking a missed figure in the reader.
+caption, `[@key]`, page link). Added 2026-12-01:
+
+- **By meaning**: a toggle next to the search field; Return embeds the
+  query with `nomic-embed-text` and ranks captions by similarity (top 200
+  above 0.5). Caption vectors are built once (4378 captions in 43 s) and
+  kept in `~/Library/Caches/Nebula/figure-embeddings.bin`; only new or
+  changed captions are embedded. `--library-figures --embed` builds them.
+- **Vision model class** facet.
+- **Ask Claude**: a figure's "Ask Claude", or the board's "Ask Claude to
+  compare", sends a prompt to the notes window's Claude. It looks at each
+  figure with the MCP tool `library_figure` (image, caption, tags) and
+  saves a short description with `library_figure_note`; the gallery shows
+  it and searches it.
+- **Fix-ups in the reader**: the reader's "mark a figure" mode drags out a
+  region that is saved as a `user` figure, replacing one with the same
+  label. From the gallery, "Re-crop" or "Mark in the reader" opens the
+  page with that figure's label and caption ready; without one, the user
+  types a label. User regions keep their colours in dark mode.
 
 ## 8. Claude in the reader
 

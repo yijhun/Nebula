@@ -154,6 +154,11 @@ final class ReaderSession: ObservableObject {
         t.folder.flatMap { store.meta(folder: $0) }.map { LibraryEntry.plain($0.title) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
+    /// A figure to draw a region for, set by the gallery ("locate in the
+    /// reader"): the reader goes into mark mode for it.
+    struct FigureMark: Equatable { let folder: String; let label: String; let caption: String }
+    @Published var figureToMark: FigureMark?
+
     func openFolder(_ folder: String) {
         open(store.folder(folder).appendingPathComponent("paper.pdf"))
     }
