@@ -261,6 +261,47 @@ enum LibrarySelfTest {
                 snapshot: { var s = LibraryCatalog.Snapshot(); s.papers = [("x", bibMeta)]; s.byKey = ["nobodyDisksYoungStars2021": 0]; return s }())
             check(abbr.contains("journal = {ApJ}") && missingKeys == ["notThere2020"], "BibTeX export abbreviates journals and reports unknown keys")
 
+            print("Figures from pdffigures2 and captions")
+            // A one-page PDF whose crop box is offset from its media box.
+            let figPDF = PDFDocument()
+            let pg = PDFPage()
+            pg.setBounds(CGRect(x: 0, y: 0, width: 612, height: 792), for: .mediaBox)
+            pg.setBounds(CGRect(x: 20, y: 30, width: 572, height: 732), for: .cropBox)
+            figPDF.insert(pg, at: 0)
+            let pfJSON = #"""
+            {"figures":[{"name":"2","page":0,"figType":"Figure","regionBoundary":{"x1":100,"y1":50,"x2":300,"y2":250},
+              "caption":"Figure 2. ALMA 1.3 mm continuum image of the ZQ Xyz core, with CO (2–1) contours and the VLA3 source."},
+              {"name":"1","page":0,"figType":"Table","regionBoundary":{"x1":50,"y1":400,"x2":500,"y2":500},"caption":"Table 1. Line list."}],
+             "regionless-captions":[{"name":"3","page":0,"text":"Figure 3. Same as Fig. 2 but for the second epoch.","figType":"Figure"}]}
+            """#
+            let parsed = LibraryFigures.parse(Data(pfJSON.utf8), doc: figPDF)
+            let f2 = parsed.first { $0.label == "Figure 2" }
+            check(f2?.rect == [120, 512, 320, 712] && f2?.source == "pdffigures2",
+                  "regions flipped to bottom-left PDF points on the crop box (got \(String(describing: f2?.rect)))")
+            check(parsed.contains { $0.label == "Table 1" } && parsed.first { $0.label == "Figure 3" }?.located == false,
+                  "tables and captions without a region are kept")
+            let mergedFigs = LibraryFigures.merge(
+                existing: [LibraryFigure(label: "Region", page: 0, rect: [125, 515, 318, 705], source: "zotero-figure"),
+                           LibraryFigure(label: "Figure 9", page: 0, rect: [1, 1, 50, 50], source: "pdffigures2")],
+                found: parsed)
+            check(mergedFigs.filter { $0.source == "zotero-figure" }.first?.caption.hasPrefix("Figure 2.") == true
+                  && !mergedFigs.contains { $0.label == "Figure 2" } && !mergedFigs.contains { $0.label == "Figure 9" },
+                  "a zotero-figure region keeps its place and takes the caption; old pdffigures2 entries are replaced")
+            let z = mergedFigs.first { $0.source == "zotero-figure" }
+            check(z?.types == ["continuum image"] && z?.instruments == ["ALMA"] && z?.bands == ["1.3 mm"] && z?.lines == ["CO 2–1"],
+                  "caption tags: type, instrument (not the source VLA3), band, line (got \(String(describing: z?.types)) \(String(describing: z?.instruments)) \(String(describing: z?.bands)) \(String(describing: z?.lines)))")
+            check(mergedFigs.first { $0.label == "Table 1" }?.types == ["table"], "a table is tagged as a table")
+            check(LibraryFigures.types("Figure 4. Spectral index map.", isTable: false).isEmpty
+                  && LibraryFigures.types("Figure 5. Spectra of the hot core.", isTable: false) == ["spectrum"],
+                  "\"spectral\" is not \"spectra\"")
+            let inherit = LibraryFigures.tagged([
+                LibraryFigure(label: "Figure 2", page: 0, rect: [], source: "pdffigures2", caption: "Figure 2. Channel maps of NH3 (1,1)."),
+                LibraryFigure(label: "Figure 3", page: 1, rect: [], source: "pdffigures2", caption: "Figure 3. Same as Fig. 2 but for NH3 (2,2)."),
+            ])
+            check(inherit[1].types == ["channel map"] && inherit[1].lines == ["NH3 (2,2)"],
+                  "\"Same as Fig. 2\" inherits Figure 2's type (got \(String(describing: inherit[1].types)), \(String(describing: inherit[1].lines)))")
+            check(LibraryFigures.bands("Figure 6. Column density of 10¹⁶ cm⁻² at 230 GHz.") == ["230 GHz"], "a size like 10¹⁶ cm is not a band")
+
             print("Adding papers")
             check(LibraryAdd.parse("https://arxiv.org/abs/2101.01234v2") == .arxiv("2101.01234"), "arXiv abstract URL")
             check(LibraryAdd.parse("arXiv:astro-ph/0108022") == .arxiv("astro-ph/0108022"), "old-style arXiv id")

@@ -197,6 +197,40 @@ enum ReaderSnapshot {
 
         ctrl.detachCurrent(); session.saveAll()
 
+        // The figure gallery: all figures, then moment maps with a board.
+        let gallery = FigureGallery.shared
+        gallery.board = []
+        gallery.reload()
+        for _ in 0..<40 where gallery.items.isEmpty || gallery.loading { pump(0.25) }
+        let gWindow = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1280, height: 800),
+                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        gWindow.appearance = NSAppearance(named: .aqua)
+        gWindow.contentView = NSHostingView(rootView: FigureGalleryView().environmentObject(VaultModel()))
+        gWindow.setFrameOrigin(CGPoint(x: -6000, y: -4000))
+        gWindow.orderBack(nil)
+        func galleryShot(_ name: String) {
+            pump(2.5)
+            guard let v = gWindow.contentView else { return }
+            v.layoutSubtreeIfNeeded()
+            guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+            v.cacheDisplay(in: v.bounds, to: rep)
+            let flat = NSImage(size: v.bounds.size, flipped: false) { r in
+                NSColor.windowBackgroundColor.setFill(); r.fill(); rep.draw(in: r); return true
+            }
+            if let t = flat.tiffRepresentation, let r = NSBitmapImageRep(data: t) {
+                try? r.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("\(name).png"))
+            }
+        }
+        print("gallery: \(gallery.items.count) figures, \(gallery.shown.count) shown; types \(gallery.counts(\.types, limit: 5))")
+        galleryShot("14-gallery")
+        gallery.types = ["moment map"]
+        let moments = gallery.shown
+        if let first = moments.first { gallery.selection = first.id }
+        for g in moments.prefix(3) { gallery.toggleBoard(g) }
+        print("moment maps: \(moments.count); board \(gallery.boardFigures.map { "\($0.cite) \($0.fig.label)" })")
+        galleryShot("15-gallery-moment-maps")
+        gallery.board = []; gallery.clearFilters()
+
         // The Add sheet, in its own window: empty, then with a proposal
         // (an invented paper; nothing is looked up or written).
         let adder = LibraryAddModel(store: session.store)

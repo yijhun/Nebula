@@ -315,6 +315,7 @@ enum NebulaMCP {
                     for p in new {
                         do {
                             let folder = try LibraryAdd.commit(p, store: store, net: net, downloadPDF: true)
+                            LibraryFigures.extractInBackground(folder: folder, store: store)
                             keys.append(store.meta(folder: folder)?.citekey ?? p.meta.citekey)
                         } catch { failed.append("\(p.meta.citekey): \(error.localizedDescription)") }
                     }

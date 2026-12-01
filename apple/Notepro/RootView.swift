@@ -222,6 +222,11 @@ struct RootView: View {
         v.onReceive(NotificationCenter.default.publisher(for: .noteproRequestNoteList)) { _ in
             broadcastNoteList()
         }
+        .onReceive(command(.noteproOpenFileURL)) { note in
+            guard let url = note.userInfo?["url"] as? URL else { return }
+            selection = [url]; tabs.open(url)
+            AppWindows.showNotes()
+        }
         .onReceive(command(.noteproOpenWikilink)) { note in
             guard let target = note.userInfo?["target"] as? String else { return }
             if let url = index.resolveNote(target) { selection = [url]; tabs.open(url) }

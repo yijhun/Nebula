@@ -73,9 +73,23 @@ struct LibraryAnnotation: Codable, Equatable {
 struct LibraryFigure: Codable, Equatable {
     var label: String               // "Figure 3", "Table 1"
     var page: Int
-    var rect: [Double]              // x1, y1, x2, y2 in PDF points, bottom-left origin
+    /// x1, y1, x2, y2 in PDF points, bottom-left origin; empty when only the
+    /// caption was found ("not located": the user can crop it in the reader).
+    var rect: [Double]
     var source: String              // zotero-figure / pdffigures2 / user / arxiv-source
     var caption: String = ""
+    // Read from the caption (PAPER-LIBRARY.md §7.2). Optional: older
+    // figures.json files lack them.
+    var types: [String]? = nil      // "moment map", "spectrum", …
+    var instruments: [String]? = nil
+    var bands: [String]? = nil      // "1.3 mm", "230 GHz", "4.5 µm"
+    var lines: [String]? = nil      // "CO 2–1", "NH3", "CH3CN"
+    var capturedByUser: Bool? = nil
+    /// Written by Claude on request, kept once written.
+    var claudeDescription: String? = nil
+
+    var located: Bool { rect.count == 4 }
+    var isTable: Bool { label.lowercased().hasPrefix("table") }
 }
 
 struct FileEntry: Codable, Equatable {
