@@ -89,6 +89,7 @@ final class ReaderController: ObservableObject {
     private var restoringID: UUID?
     private var bag = Set<AnyCancellable>()
     private var keyMonitor: Any?
+    private var mouseMonitor: Any?
     private weak var window: NSWindow?
     private var saveTimer: Timer?
 
@@ -133,7 +134,10 @@ final class ReaderController: ObservableObject {
             .sink { [weak self] _ in self?.detachCurrent(); self?.session.saveAll() }.store(in: &bag)
     }
 
-    deinit { if let m = keyMonitor { NSEvent.removeMonitor(m) } }
+    deinit {
+        if let m = keyMonitor { NSEvent.removeMonitor(m) }
+        if let m = mouseMonitor { NSEvent.removeMonitor(m) }
+    }
 
     // MARK: attach / detach
 
@@ -363,6 +367,122 @@ final class ReaderController: ObservableObject {
         annotationsChanged()
     }
 
+    // MARK: hover cards (§6.2)
+
+    private var popover: NSPopover?
+    var hoverCardShown: Bool { popover?.isShown ?? false }
+    func closeHoverCard() { popover?.close() }
+    private var popoverTarget: HoverTarget?
+    private var popoverAnchor: CGPoint = .zero
+
+    /// A click on a citation or figure reference: its card, now.
+    func click(page: PDFPage, point: CGPoint, viewPoint: CGPoint, in view: PDFView) -> Bool {
+        guard let target = hoverTarget(page: page, point: point) ?? figureAt(page: page, point: point) else { return false }
+        popover?.close()
+        popoverTarget = nil
+        show(target, viewPoint: viewPoint, in: view)
+        return true
+    }
+
+    /// For a click: the figure whose region holds the point, or whose
+    /// caption line ("Fig. 2. …", "Table 1 …") was clicked.
+    func figureAt(page: PDFPage, point: CGPoint) -> HoverTarget? {
+        guard let folder = session.active?.folder, let doc = page.document else { return nil }
+        let i = doc.index(for: page)
+        let figs = session.store.read([LibraryFigure].self, from: session.store.folder(folder).appendingPathComponent("figures.json")) ?? []
+        if let f = figs.filter({ $0.page == i && $0.located && ReaderAnnotations.rect($0.rect).contains(point) })
+            .min(by: { ReaderAnnotations.rect($0.rect).width < ReaderAnnotations.rect($1.rect).width }) {
+            HoverLog.write("click in the region of \(f.label)")
+            return .figure(label: f.label)
+        }
+        let line = page.selectionForLine(at: point)?.string ?? ""
+        if let m = LibraryFigures.matches(#"^\s*(Fig(?:ure)?\.?|Table)\s*((?:[A-Z]\.)?\d+)"#, in: line).first {
+            let label = "\(m[1].lowercased().hasPrefix("tab") ? "Table" : "Figure") \(m[2])"
+            HoverLog.write("click on the caption of \(label)")
+            return .figure(label: label)
+        }
+        return nil
+    }
+
+    func hover(page: PDFPage, point: CGPoint, viewPoint: CGPoint, in view: PDFView) {
+        guard UserDefaults.standard.object(forKey: "readerHoverCards") as? Bool ?? true else { HoverLog.write("hover cards are off"); return }
+        let word = page.selectionForWord(at: point)?.string ?? ""
+        let found = hoverTarget(page: page, point: point)
+        HoverLog.write("rest at page \(page.document.map { $0.index(for: page) + 1 } ?? 0) word \"\(word)\" line \"\((page.selectionForLine(at: point)?.string ?? "").prefix(80))\" → \(found.map { "\($0)" } ?? "nothing")")
+        guard let target = found else {
+            if let p = popover, p.isShown, hypot(viewPoint.x - popoverAnchor.x, viewPoint.y - popoverAnchor.y) > 80 { p.close() }
+            return
+        }
+        if popover?.isShown == true, target == popoverTarget { return }
+        show(target, viewPoint: viewPoint, in: view)
+    }
+
+    private func show(_ target: HoverTarget, viewPoint: CGPoint, in view: PDFView) {
+        popover?.close()
+        let model = HoverModel()
+        let pop = NSPopover()
+        pop.behavior = .semitransient
+        pop.contentViewController = NSHostingController(rootView: HoverCard(model: model))
+        model.onClose = { [weak pop] in pop?.close() }
+        popover = pop; popoverTarget = target; popoverAnchor = viewPoint
+        fill(model, target)
+        pop.show(relativeTo: CGRect(x: viewPoint.x - 4, y: viewPoint.y - 4, width: 8, height: 8), of: view, preferredEdge: .maxY)
+        HoverLog.write("card shown \(pop.isShown) in window \(view.window?.title ?? "none") visible \(view.window?.isVisible ?? false) key \(view.window?.isKeyWindow ?? false)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak pop] in HoverLog.write("a second later: card shown \(pop?.isShown ?? false)") }
+    }
+
+    /// A citation or figure reference at this point: from an internal link
+    /// (its text, or the reference-list entry it points to), else from the
+    /// word and line under the mouse.
+    func hoverTarget(page: PDFPage, point: CGPoint) -> HoverTarget? {
+        if let link = page.annotation(at: point), link.type?.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "Link" {
+            let text = page.selection(for: link.bounds.insetBy(dx: -1, dy: -1))?.string ?? ""
+            if let t = HoverText.target(word: text.components(separatedBy: .whitespaces).last ?? text, line: text) { return t }
+            let dest = link.destination ?? (link.action as? PDFActionGoTo)?.destination
+            if let d = dest, let dp = d.page {
+                let w = dp.bounds(for: .cropBox).width
+                let r = CGRect(x: 0, y: d.point.y - 36, width: w, height: 40)
+                if let entry = dp.selection(for: r)?.string, let t = HoverText.reference(entry) { return t }
+            }
+        }
+        guard let word = page.selectionForWord(at: point)?.string, !word.isEmpty else { return nil }
+        var line = page.selectionForLine(at: point)?.string ?? word
+        if let next = page.selectionForLine(at: CGPoint(x: point.x, y: point.y - 11))?.string, next != line { line += " " + next }
+        return HoverText.target(word: word, line: line)
+    }
+
+    func fill(_ model: HoverModel, _ target: HoverTarget) {
+        guard let tab = session.active, let folder = tab.folder else {
+            model.state = .noReferences(LZ("只有論文庫的論文有引用卡片")); return
+        }
+        let store = session.store
+        switch target {
+        case .figure(let label):
+            let figs = store.read([LibraryFigure].self, from: store.folder(folder).appendingPathComponent("figures.json")) ?? []
+            guard let f = figs.first(where: { $0.label.lowercased() == label.lowercased() && $0.located })
+                    ?? figs.first(where: { $0.label.lowercased() == label.lowercased() }) else {
+                model.state = .noFigure(String(format: LZ("圖庫裡沒有這篇的 %@"), label)); return
+            }
+            let cite = session.label(tab)
+            model.state = .figure(folder: folder, figure: f, cite: cite, image: nil)
+            Task.detached(priority: .userInitiated) {
+                let img = await MainActor.run { FigurePins.image(folder: folder, figure: f, maxSide: 640) }
+                await MainActor.run { model.state = .figure(folder: folder, figure: f, cite: cite, image: img) }
+            }
+        case .citation(let surname, let year):
+            model.state = .loading(String(format: LZ("在 ADS 參考文獻裡找 %@ %@…"), surname, year))
+            Task.detached(priority: .userInitiated) {
+                let refs = PaperReferences.load(folder: folder, store: store)
+                await MainActor.run {
+                    guard let refs else {
+                        model.state = .noReferences(LZ("拿不到這篇的 ADS 參考文獻（沒有 bibcode 或沒有 ADS token）")); return
+                    }
+                    model.state = .citation(surname: surname, year: year, matches: PaperReferences.match(surname, year, in: refs))
+                }
+            }
+        }
+    }
+
     // MARK: marking a figure
 
     /// A dragged region becomes a figure in figures.json (source "user"):
@@ -572,6 +692,23 @@ final class ReaderController: ObservableObject {
     /// ⌘F finds, ⌘G next match. Paper keys do nothing on the library tab.
     func installKeys(window: NSWindow) {
         self.window = window
+        // Hover cards (§6.2): the window reports mouse moves itself, and
+        // whichever reader view the mouse is over starts its rest timer.
+        window.acceptsMouseMovedEvents = true
+        HoverLog.write("reader window set: \(type(of: window)) \"\(window.title)\" accepts mouse moves \(window.acceptsMouseMovedEvents) key \(window.isKeyWindow)")
+        if let m = mouseMonitor { NSEvent.removeMonitor(m) }
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self, weak window] e in
+            // The event may carry no window (its location is then on the
+            // screen), so the window is asked where the mouse is.
+            guard let self, let window, window.isVisible, !self.session.showLibrary,
+                  window.frame.contains(NSEvent.mouseLocation) else { return e }
+            let inWindow = window.mouseLocationOutsideOfEventStream
+            for v in [self.pdfView, self.secondView].compactMap({ $0 }) where !v.isHiddenOrHasHiddenAncestor {
+                let p = v.convert(inWindow, from: nil)
+                if v.bounds.contains(p) { v.scheduleHover(at: p) }
+            }
+            return e
+        }
         showTitle(session.showLibrary ? nil : session.active)
         if let m = keyMonitor { NSEvent.removeMonitor(m) }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak window] e in
@@ -592,6 +729,10 @@ final class ReaderController: ObservableObject {
             case ([.command], "g") where !library: self.findStep(1); return nil
             case ([.command, .shift], "g") where !library: self.findStep(-1); return nil
             case ([.command], "e") where !library: self.highlight(); return nil
+            case ([.command], "="), ([.command], "+"), ([.command, .shift], "="), ([.command, .shift], "+"):
+                if library { return e }; self.zoom(1); return nil
+            case ([.command], "-") where !library: self.zoom(-1); return nil
+            case ([.command], "0") where !library: self.zoom(0); return nil
             case ([.command, .option], "i") where !library: self.showChat.toggle(); return nil
             default: return e
             }
@@ -628,6 +769,54 @@ final class ReaderPDFView: CapturePDFView {
     /// A finished stroke, in the page's coordinates.
     var onStroke: ((PDFPage, [CGPoint]) -> Void)?
     var extraMenuItems: ((PDFPage, CGPoint) -> [NSMenuItem])?
+    /// The mouse rested here (page, point on the page, point in the view).
+    var onHover: ((PDFPage, CGPoint, CGPoint) -> Void)?
+    /// A click here: true when it opened a card.
+    var onClickCard: ((PDFPage, CGPoint, CGPoint) -> Bool)?
+    private var hoverTimer: Timer?
+    private var hoverArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let a = hoverArea { removeTrackingArea(a) }
+        let a = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(a)
+        hoverArea = a
+    }
+
+    /// A pinch zooms and leaves "fit to window", so the zoom stays when
+    /// the window or sidebar changes size.
+    override func magnify(with event: NSEvent) {
+        if autoScales { autoScales = false }
+        super.magnify(with: event)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        // Tracking-area moves can arrive with no window, and then their
+        // location is in screen coordinates: ask the window instead.
+        guard let w = window else { return }
+        let p = convert(w.mouseLocationOutsideOfEventStream, from: nil)
+        if bounds.contains(p) { scheduleHover(at: p) }
+    }
+
+    /// The mouse is at `p` (view coordinates): after a short rest there,
+    /// report it. Called from mouseMoved and from the window's own monitor
+    /// (ReaderController), since PDFView's inner views can keep mouse-moved
+    /// events from reaching this view.
+    func scheduleHover(at p: CGPoint) {
+        hoverTimer?.invalidate()
+        HoverLog.moved()
+        guard !penActive(), !noteActive(), !captureActive() else { HoverLog.write("a tool mode is on: no hover"); return }
+        // A short rest, so passing over text shows nothing.
+        hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let page = self.page(for: p, nearest: false) else { HoverLog.write("rest outside a page"); return }
+                if self.onHover == nil { HoverLog.write("no hover handler on this view") }
+                self.onHover?(page, self.convert(p, to: page), p)
+            }
+        }
+    }
 
     private var strokePage: PDFPage?
     private var strokePoints: [CGPoint] = []         // page space
@@ -654,6 +843,14 @@ final class ReaderPDFView: CapturePDFView {
             strokeLayer.lineWidth = CGFloat(style.width) * scaleFactor
             strokeLayer.frame = bounds
             updateStrokeLayer()
+            return
+        }
+        // A plain click on "Fig. 3" or a citation opens its card at once
+        // (the card has "Go to figure" / "Open", so a link there is not followed).
+        if !captureActive(), event.clickCount == 1,
+           event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
+           let page = page(for: p, nearest: false), onClickCard?(page, convert(p, to: page), p) == true {
+            hoverTimer?.invalidate()
             return
         }
         super.mouseDown(with: event)
@@ -706,6 +903,36 @@ final class ReaderPDFView: CapturePDFView {
             for item in items.reversed() { menu.insertItem(item, at: 0) }
         }
         return menu
+    }
+}
+
+/// Hover diagnostics, written only while `defaults write com.notepro.app
+/// readerHoverDebug -bool YES` is set, to ~/Library/Logs/Nebula/reader-hover.log.
+enum HoverLog {
+    nonisolated(unsafe) private static var moves = 0
+    static var on: Bool { UserDefaults.standard.bool(forKey: "readerHoverDebug") }
+    nonisolated(unsafe) private static var raws = 0
+    /// The first few raw events, then one in 500.
+    static func raw(_ line: String) {
+        guard on else { return }
+        raws += 1
+        if raws <= 3 || raws % 500 == 0 { write("[\(raws)] \(line)") }
+    }
+
+    static func moved() {
+        guard on else { return }
+        moves += 1
+        if moves == 1 || moves % 200 == 0 { write("mouse moves reaching the reader: \(moves)") }
+    }
+    static func write(_ line: String) {
+        guard on else { return }
+        let dir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs/Nebula")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("reader-hover.log")
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let data = Data("\(stamp) \(line)\n".utf8)
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() }
+        else { try? data.write(to: url) }
     }
 }
 

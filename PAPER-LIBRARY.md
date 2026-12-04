@@ -382,6 +382,25 @@ were in. Added 2026-11-30, so tier 1 is complete:
 - **Pin a figure.** Turn a figure into a small floating window to keep it in
   view while reading the text about it.
 
+Built 2026-12-01 (`Reader/ReaderHover.swift`):
+
+- Resting the mouse for half a second on a citation or a "Fig. N" /
+  "Table N" opens a card. The target is read from an internal link (its
+  text, or the reference-list entry it points to) or from the word and line
+  under the mouse.
+- Citation cards match first author and year (second author as a fallback,
+  accents ignored) against the paper's ADS reference list, fetched once and
+  kept in `references.json`. The card shows title, authors, journal and
+  abstract, whether the paper is in the library (Open), else "Add to
+  library…" (the Add sheet) and ADS. Measured with `Nebula
+  --reader-cite-check` on 10 papers: of 622 distinct "Name (et al.) Year"
+  matches in their text, 515 (83 %) match one reference, 10 several, 97
+  none (old PDFs whose text runs words together, and matches that are not
+  citations).
+- Figure cards show the figure from `figures.json` with its caption, "Go
+  to figure" and "Pin". Equation numbers are not handled.
+- Pinned figures are floating panels above other windows (from a card or
+  the gallery), several at once.
 ### 6.3 Tier 3 — astronomical object index
 
 See §9.
@@ -696,12 +715,27 @@ figures with links, and related papers in the library (semantic index).
   browser.
 - Citation hover cards in the reader (§6.2) use the same card.
 
+Built 2026-12-01: `nebula://paper/<citekey|bibcode|doi|arXiv id>` opens a
+library paper (found by any of its ids); a paper not in the library opens
+the library's Add sheet looked up, which is the preview card (title,
+authors, journal, abstract, links to ADS / arXiv / the journal, "Add to
+library").
+
 ### 8.7 Browser
 
 - Phase 1: no extension. Papers come in through links and search.
 - Later: a small Safari/Chrome extension or bookmarklet that finds a DOI,
   arXiv id or bibcode on the page and sends `nebula://paper/...`. Metadata
   comes from ADS, so no Zotero-style translators are needed.
+- Built 2026-12-01 (`browser-extension/`): a Chrome extension (toolbar
+  button, ⌥⇧N) and a bookmarklet for Safari and other browsers, both from
+  `chrome/find.js`. It reads `citation_doi`, Dublin Core and PRISM DOIs,
+  `citation_arxiv_id`, arXiv and ADS URLs, a DOI in the URL, or the first
+  doi.org link, and opens `nebula://add?id=…&url=…&title=…`; with no
+  identifier Nebula searches ADS by the title. The Add sheet's "Add from the
+  browser…" shows the folder and copies the bookmarklet.
+  `node browser-extension/test/find.test.mjs` checks typical pages and that
+  Nebula's copy of the bookmarklet matches.
 - Alternative, not planned: implementing the Zotero Connector's local protocol
   so the official extension saves into Nebula. Zotero's docs name the
   endpoints, but the request and response schema is defined only by its

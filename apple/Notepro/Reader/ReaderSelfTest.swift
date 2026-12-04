@@ -148,6 +148,50 @@ enum ReaderSelfTest {
                 check(!gone.contains { $0.id == inkID } && gone.count == withInk.count - 1, "deleting it from the list removes it")
             }
 
+            print("Hover cards: citations and figure references")
+            let line = "as shown by Quill et al. (2019) and Roe & Doe 2021a, the disk (Fig. 3b; see also Table 2)"
+            check(HoverText.target(word: "Quill", line: line) == .citation(surname: "Quill", year: "2019"),
+                  "a surname in \"Quill et al. (2019)\" is a citation")
+            check(HoverText.target(word: "2021a,", line: line) == .citation(surname: "Roe", year: "2021"),
+                  "the year of \"Roe & Doe 2021a\" finds its first author")
+            check(HoverText.target(word: "3b;", line: line) == .figure(label: "Figure 3")
+                  && HoverText.target(word: "Table", line: line) == .figure(label: "Table 2"),
+                  "\"Fig. 3b\" and \"Table 2\" are figure references")
+            check(HoverText.target(word: "disk", line: line) == nil, "an ordinary word is nothing")
+            check(HoverText.reference("12. Quill, A., Roe, B. 2019, ApJ, 900, 1") == .citation(surname: "Quill", year: "2019"),
+                  "a reference-list entry gives its first author and year")
+            let refs = [ReferenceEntry(bibcode: "2019ApJ...900....1Q", title: "Dust", authors: ["Quill, A.", "Roe, B."], year: "2019",
+                                       pub: "The Astrophysical Journal", abstract: "", doi: nil),
+                        ReferenceEntry(bibcode: "2019A&A...600..10Q", title: "Gas", authors: ["Quíll, C."], year: "2019",
+                                       pub: "A&A", abstract: "", doi: nil),
+                        ReferenceEntry(bibcode: "2020ApJ...901....2Q", title: "More", authors: ["Quill, A."], year: "2020",
+                                       pub: "ApJ", abstract: "", doi: nil)]
+            check(PaperReferences.match("Quill", "2019", in: refs).map(\.bibcode) == ["2019ApJ...900....1Q", "2019A&A...600..10Q"],
+                  "matching ignores accents and needs the year")
+            var asked = 0
+            let fetched = PaperReferences.load(folder: folder, store: store, fetch: { q, _, _ in
+                asked += 1
+                return q.contains("references(bibcode:") ? [["bibcode": "2019ApJ...900....1Q", "title": ["Dust"], "author": ["Quill, A."], "year": "2019"]] : []
+            })
+            check(fetched == nil && asked == 0, "a paper without a bibcode has no reference list to fetch")
+            if var m = store.meta(folder: folder) {
+                m.ids.bibcode = "2020Test.....1....T"; try store.write(m, to: dir.appendingPathComponent("meta.json"))
+            }
+            let got = PaperReferences.load(folder: folder, store: store, fetch: { q, _, _ in
+                asked += 1
+                return [["bibcode": "2019ApJ...900....1Q", "title": ["Dust <SUB>2</SUB>"], "author": ["Quill, A."], "year": "2019"]]
+            })
+            _ = PaperReferences.load(folder: folder, store: store, fetch: { _, _, _ in asked += 1; return [] })
+            check(got?.first?.title == "Dust <sub>2</sub>" && asked == 1
+                  && fm.fileExists(atPath: dir.appendingPathComponent("references.json").path),
+                  "the ADS reference list is fetched once and kept in references.json")
+            if case .add(let id)? = AppRoute(url: URL(string: "nebula://add?id=arXiv%3A2101.01234&url=https%3A%2F%2Farxiv.org%2Fabs%2F2101.01234")!) {
+                check(id == "arXiv:2101.01234", "nebula://add carries the identifier from the browser")
+            } else { check(false, "nebula://add is a route") }
+            if case .add(let id)? = AppRoute(url: URL(string: "nebula://add?url=https%3A%2F%2Fexample.org%2Fx&title=Disks%20around%20stars")!) {
+                check(id == "Disks around stars", "without an identifier, the page title is searched")
+            } else { check(false, "nebula://add with a title is a route") }
+
             print("Tabs and suspension")
             let session = ReaderSession(store: store, persists: false)
             var urls: [URL] = []

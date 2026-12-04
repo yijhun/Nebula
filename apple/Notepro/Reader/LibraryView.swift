@@ -65,6 +65,8 @@ struct LibraryView: View {
         .sheet(isPresented: $showAdd) {
             LibraryAddSheet(model: adder) { showAdd = false; adder.reset(); adder.queue = [] }
         }
+        .onAppear { takeAddRequest() }
+        .onChange(of: session.requestAdd) { _, _ in takeAddRequest() }
         .onAppear {
             adder.onAdded = { folder in
                 index.reload()
@@ -72,6 +74,16 @@ struct LibraryView: View {
                 ctrl.librarySelection = [folder]
             }
         }
+    }
+
+    /// A paper sent by a link or the browser: the Add sheet, looked up.
+    private func takeAddRequest() {
+        guard let s = session.requestAdd else { return }
+        session.requestAdd = nil
+        adder.reset(); adder.queue = []
+        adder.input = s
+        showAdd = true
+        adder.submit()
     }
 
     private func loadURLs(_ providers: [NSItemProvider], _ done: @escaping ([URL]) -> Void) {

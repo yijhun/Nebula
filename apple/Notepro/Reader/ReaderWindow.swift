@@ -179,9 +179,9 @@ struct ReaderToolbar: View {
             Toggle(isOn: $ctrl.markMode) { Image(systemName: "rectangle.dashed.badge.record") }
                 .toggleStyle(.button).help(LZ("標出圖：把漏抓的圖或更好的範圍加進圖庫"))
             Divider().frame(height: 16)
-            Button { ctrl.zoom(-1) } label: { Image(systemName: "minus.magnifyingglass") }.help(LZ("縮小"))
-            Button { ctrl.zoom(0) } label: { Image(systemName: "arrow.left.and.right") }.help(LZ("符合寬度"))
-            Button { ctrl.zoom(1) } label: { Image(systemName: "plus.magnifyingglass") }.help(LZ("放大"))
+            Button { ctrl.zoom(-1) } label: { Image(systemName: "minus.magnifyingglass") }.help(LZ("縮小（⌘−）"))
+            Button { ctrl.zoom(0) } label: { Image(systemName: "arrow.left.and.right") }.help(LZ("符合寬度（⌘0）"))
+            Button { ctrl.zoom(1) } label: { Image(systemName: "plus.magnifyingglass") }.help(LZ("放大（⌘+）"))
             Toggle(isOn: Binding(get: { ctrl.twoUp }, set: { ctrl.setTwoUp($0) })) { Image(systemName: "book") }
                 .toggleStyle(.button).help(LZ("雙頁"))
             Toggle(isOn: Binding(get: { ctrl.dark }, set: { _ in ctrl.toggleDark() })) { Image(systemName: "moon") }
@@ -365,6 +365,8 @@ struct ReaderPDFRep: NSViewRepresentable {
     func makeNSView(context: Context) -> ReaderPDFView {
         let v = ReaderPDFView()
         v.autoScales = true
+        v.minScaleFactor = 0.2
+        v.maxScaleFactor = 8
         v.displayMode = .singlePageContinuous
         v.displaysPageBreaks = true
         v.captureActive = { [weak ctrl] in (ctrl?.captureMode ?? false) || (ctrl?.keepMode ?? false) || (ctrl?.markMode ?? false) }
@@ -380,6 +382,14 @@ struct ReaderPDFRep: NSViewRepresentable {
         v.penStyle = { [weak ctrl] in (ctrl?.penWidth ?? 1.5, ctrl?.highlightHex ?? "#ffd400") }
         v.onStroke = { [weak ctrl] page, pts in ctrl?.strokeDrawn(page: page, points: pts) }
         v.extraMenuItems = { [weak ctrl] page, p in ctrl?.darkMenuItems(page: page, point: p) ?? [] }
+        v.onHover = { [weak ctrl, weak v] page, p, vp in
+            guard let ctrl, let v else { return }
+            ctrl.hover(page: page, point: p, viewPoint: vp, in: v)
+        }
+        v.onClickCard = { [weak ctrl, weak v] page, p, vp in
+            guard let ctrl, let v else { return false }
+            return ctrl.click(page: page, point: p, viewPoint: vp, in: v)
+        }
         if second {
             ctrl.secondView = v
             return v
