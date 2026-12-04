@@ -9,6 +9,10 @@ import AppKit
 enum AppRoute: Equatable {
     case notes, library
     case paper(URL)
+    /// `nebula://add?id=<doi|arXiv|bibcode>&url=<page>&title=<words>`, from
+    /// the browser extension or bookmarklet: the library's Add sheet, filled
+    /// in and looked up.
+    case add(String)
 
     /// `nebula://library`, `nebula://notes` (also `nebula:library`),
     /// `nebula://paper/<citekey>?page=N&quote=…`.
@@ -19,6 +23,14 @@ enum AppRoute: Equatable {
         case "library": self = .library
         case "notes": self = .notes
         case "paper" where ReaderSession.parse(url) != nil: self = .paper(url)
+        case "add":
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            func v(_ k: String) -> String? { items.first { $0.name == k }?.value.flatMap { $0.isEmpty ? nil : $0 } }
+            // An identifier first; else the page URL, which may hold one;
+            // else the page title, which the sheet searches for.
+            let id = v("id") ?? v("url").flatMap { LibraryAdd.parse($0) != nil ? $0 : nil } ?? v("title") ?? v("url")
+            guard let id else { return nil }
+            self = .add(id)
         default: return nil
         }
     }
@@ -57,6 +69,9 @@ enum AppWindows {
             ReaderSession.shared.openLink(url)
             openWindow?(id: "reader")
             NSApp.activate(ignoringOtherApps: true)
+        case .add(let id):
+            ReaderSession.shared.requestAdd = id
+            showLibrary()
         }
     }
 

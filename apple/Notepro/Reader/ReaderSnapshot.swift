@@ -195,6 +195,54 @@ enum ReaderSnapshot {
             ctrl.toggleDark()
         }
 
+        // Hover cards: a real "Fig." and a real "et al." citation on the
+        // open paper, as the mouse would find them.
+        if let pv = ctrl.pdfView, let doc = pv.document {
+            let cardWindow = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 444, height: 400),
+                                      styleMask: [.titled], backing: .buffered, defer: false)
+            cardWindow.appearance = NSAppearance(named: .aqua)
+            cardWindow.setFrameOrigin(CGPoint(x: -7000, y: -4000))
+            cardWindow.orderBack(nil)
+            func cardShot(_ name: String, _ target: HoverTarget) {
+                let model = HoverModel()
+                cardWindow.contentView = NSHostingView(rootView: HoverCard(model: model))
+                ctrl.fill(model, target)
+                for _ in 0..<60 { pump(0.25); if case .loading = model.state { continue }; break }
+                pump(1.0)
+                guard let v = cardWindow.contentView else { return }
+                cardWindow.setContentSize(v.fittingSize)
+                v.layoutSubtreeIfNeeded()
+                guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+                v.cacheDisplay(in: v.bounds, to: rep)
+                let flat = NSImage(size: v.bounds.size, flipped: false) { r in
+                    NSColor.windowBackgroundColor.setFill(); r.fill(); rep.draw(in: r); return true
+                }
+                if let t = flat.tiffRepresentation, let r = NSBitmapImageRep(data: t) {
+                    try? r.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("\(name).png"))
+                }
+            }
+            if let sel = doc.findString("Fig. 1", withOptions: []).first, let page = sel.pages.first {
+                let b = sel.bounds(for: page)
+                let t = ctrl.hoverTarget(page: page, point: CGPoint(x: b.maxX - 2, y: b.midY))
+                print("hover on \"Fig. 1\" (p. \(doc.index(for: page) + 1)): \(String(describing: t))")
+                if let t { cardShot("17-hover-figure", t) }
+            }
+            if let sel = doc.findString("et al.", withOptions: []).first(where: { $0.pages.first.map { doc.index(for: $0) } ?? 0 > 0 }),
+               let page = sel.pages.first {
+                let b = sel.bounds(for: page)
+                let t = ctrl.hoverTarget(page: page, point: CGPoint(x: b.minX - 12, y: b.midY))
+                print("hover before \"et al.\" (p. \(doc.index(for: page) + 1)): \(String(describing: t))")
+                if let t { cardShot("18-hover-citation", t) }
+            }
+            let f = (session.store.read([LibraryFigure].self,
+                                        from: session.store.folder(session.active?.folder ?? "").appendingPathComponent("figures.json")) ?? [])
+                .first { $0.located }
+            if let f, let folder = session.active?.folder {
+                FigurePins.pin(folder: folder, figure: f, cite: "test")
+                print("pinned: \(FigurePins.count) floating window(s)")
+            }
+        }
+
         ctrl.detachCurrent(); session.saveAll()
 
         // The figure gallery: all figures, then moment maps with a board.

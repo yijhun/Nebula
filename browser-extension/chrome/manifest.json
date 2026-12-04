@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Add to Nebula",
+  "version": "1.0",
+  "description": "Adds the paper on this page (DOI, arXiv id or ADS bibcode) to the Nebula paper library.",
+  "action": { "default_title": "Add to Nebula (⌥⇧N)", "default_icon": "icon128.png" },
+  "icons": { "128": "icon128.png" },
+  "permissions": ["activeTab", "scripting"],
+  "background": { "service_worker": "background.js" },
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+N", "mac": "Alt+Shift+N" } }
+  }
+}

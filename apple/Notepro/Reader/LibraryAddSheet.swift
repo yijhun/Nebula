@@ -141,6 +141,13 @@ struct LibraryAddSheet: View {
     @ObservedObject var model: LibraryAddModel
     let onClose: () -> Void
     @FocusState private var fieldFocused: Bool
+    @State private var showBrowserHelp = false
+
+    /// The Chrome extension's folder, next to the installed app in the repo.
+    static var extensionFolder: URL? {
+        let u = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("browser-extension/chrome")
+        return FileManager.default.fileExists(atPath: u.path) ? u : nil
+    }
 
     static func summary(_ m: PaperMeta) -> String {
         let who = LibraryEntry.creatorLabel(m.bibliographic.creators)
@@ -194,6 +201,9 @@ struct LibraryAddSheet: View {
                 if model.pdfFile != nil, !model.queue.isEmpty {
                     Button(LZ("略過這個 PDF")) { model.next() }
                 }
+                Button(LZ("從瀏覽器加入…")) { showBrowserHelp = true }
+                    .buttonStyle(.link)
+                    .popover(isPresented: $showBrowserHelp, arrowEdge: .bottom) { browserHelp }
                 Spacer()
                 Button(LZ("關閉"), action: onClose).keyboardShortcut(.cancelAction)
                 if let p = model.proposal {
@@ -206,6 +216,30 @@ struct LibraryAddSheet: View {
         .padding(16)
         .frame(width: 560)
         .onAppear { fieldFocused = true }
+    }
+
+    /// How to add a paper from the browser in one click (§8.7).
+    private var browserHelp: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(LZ("在論文的網頁上一鍵加入")).font(.headline)
+            Text("Chrome").bold()
+            Text(LZ("打開 chrome://extensions，開啟右上角「開發人員模式」，按「載入未封裝項目」，選擇 browser-extension/chrome 資料夾。之後在論文頁面按工具列的 Nebula 圖示，或按 ⌥⇧N。"))
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            if let f = Self.extensionFolder {
+                Button(LZ("在 Finder 顯示這個資料夾")) { NSWorkspace.shared.activateFileViewerSelecting([f]) }
+            }
+            Divider()
+            Text(LZ("Safari 和其他瀏覽器")).bold()
+            Text(LZ("複製書籤小工具，新增一個書籤（名稱例如「Add to Nebula」），把網址換成貼上的內容。在論文頁面按這個書籤。"))
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            Button(LZ("複製書籤小工具")) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(Bookmarklet.code, forType: .string)
+            }
+            Text(LZ("頁面上找不到 DOI、arXiv 編號或 bibcode 時，會用網頁標題搜尋 ADS。第一次瀏覽器會問是否打開 Nebula。"))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14).frame(width: 380)
     }
 
     private func addLabel(_ p: LibraryAdd.Proposal) -> String {
@@ -232,6 +266,22 @@ struct LibraryAddSheet: View {
                 GridRow { Text(LZ("資料來源")).foregroundStyle(.secondary); Text(p.source) }
             }
             .font(.callout)
+            if let abs = f["abstractNote"], !abs.isEmpty {
+                ScrollView { Text(abs).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+                    .frame(maxHeight: 110)
+            }
+            HStack(spacing: 12) {
+                if let b = m.ids.bibcode, let u = URL(string: "https://ui.adsabs.harvard.edu/abs/\(b)/abstract") {
+                    Button(LZ("在 ADS 打開")) { NSWorkspace.shared.open(u) }.buttonStyle(.link)
+                }
+                if let a = m.ids.arxiv, let u = URL(string: "https://arxiv.org/abs/\(a)") {
+                    Button(LZ("在 arXiv 打開")) { NSWorkspace.shared.open(u) }.buttonStyle(.link)
+                }
+                if let d = m.ids.doi, !d.hasPrefix("10.48550"), let u = URL(string: "https://doi.org/\(d)") {
+                    Button(LZ("期刊頁面")) { NSWorkspace.shared.open(u) }.buttonStyle(.link)
+                }
+            }
+            .font(.caption)
             Divider()
             if !p.titleMatchesPDF {
                 Label(LZ("PDF 第一頁的標題和這筆資料對不太上：可能找到的是別篇的編號。不對的話在上面貼正確的 DOI 或 arXiv 編號。"),

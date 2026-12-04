@@ -566,6 +566,7 @@ struct FigureGalleryView: View {
         Button(gallery.board.contains(g.id) ? LZ("從比較板移除") : LZ("加到比較板")) { gallery.toggleBoard(g) }
         Button(LZ("只看這篇論文的圖")) { gallery.paperFilter = g.folder }
         Button(LZ("問 Claude 這張圖")) { gallery.askClaude([g]) }
+        Button(LZ("釘成浮動視窗")) { FigurePins.pin(folder: g.folder, figure: g.fig, cite: g.cite) }.disabled(!g.fig.located)
         Button(g.fig.located ? LZ("在閱讀器重新框這張圖") : LZ("在閱讀器框出這張圖")) { gallery.locateInReader(g) }
         Divider()
         Button(LZ("這不是圖（刪除）"), role: .destructive) { gallery.delete(g) }
@@ -613,6 +614,7 @@ struct FigureGalleryView: View {
                     }
                     HStack {
                         Button(LZ("問 Claude")) { gallery.askClaude([g]) }
+                        Button(LZ("釘選")) { FigurePins.pin(folder: g.folder, figure: g.fig, cite: g.cite) }.disabled(!g.fig.located)
                         Button(g.fig.located ? LZ("重新框") : LZ("在閱讀器框出")) { gallery.locateInReader(g) }
                     }
                     if !gallery.status.isEmpty { Text(gallery.status).font(.caption).foregroundStyle(.secondary) }

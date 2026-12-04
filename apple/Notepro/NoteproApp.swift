@@ -87,6 +87,7 @@ enum NebulaMain {
         if CommandLine.arguments.contains("--library-drop-check") { LibraryAdd.dropCheckCLI() }
         if CommandLine.arguments.contains("--reader-image-check") { PageImageRegions.checkCLI() }
         if CommandLine.arguments.contains("--library-figures") { LibraryFigures.runCLI() }
+        if CommandLine.arguments.contains("--reader-cite-check") { CiteCheck.runCLI() }
         if CommandLine.arguments.contains("--open-library") { MainActor.assumeIsolated { AppWindows.pendingRoute = .library } }
         NoteproApp.main()
     }

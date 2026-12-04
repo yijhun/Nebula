@@ -380,6 +380,10 @@ struct ReaderPDFRep: NSViewRepresentable {
         v.penStyle = { [weak ctrl] in (ctrl?.penWidth ?? 1.5, ctrl?.highlightHex ?? "#ffd400") }
         v.onStroke = { [weak ctrl] page, pts in ctrl?.strokeDrawn(page: page, points: pts) }
         v.extraMenuItems = { [weak ctrl] page, p in ctrl?.darkMenuItems(page: page, point: p) ?? [] }
+        v.onHover = { [weak ctrl, weak v] page, p, vp in
+            guard let ctrl, let v else { return }
+            ctrl.hover(page: page, point: p, viewPoint: vp, in: v)
+        }
         if second {
             ctrl.secondView = v
             return v

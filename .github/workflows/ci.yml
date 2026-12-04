@@ -35,6 +35,8 @@ jobs:
       - name: Typecheck
         working-directory: web-core
         run: npm run typecheck
+      - name: Browser extension (page detection, bookmarklet in sync)
+        run: node browser-extension/test/find.test.mjs
 
   latex-e2e:
     name: web-core e2e (Markdown → LaTeX → PDF via Tectonic)

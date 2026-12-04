@@ -47,8 +47,17 @@ final class ReaderSession: ObservableObject {
     // MARK: paper links
 
     /// nebula://paper/<citekey>?page=N&quote=… → open that paper at that place.
+    /// Something to add, for the library tab's Add sheet (a link to a paper
+    /// the library doesn't have, or the browser extension).
+    @Published var requestAdd: String?
+
     func openLink(_ url: URL) {
-        guard let link = Self.parse(url), let folder = folder(forCitekey: link.key) else { return }
+        guard let link = Self.parse(url) else { return }
+        guard let folder = folder(forCitekey: link.key) else {
+            // Not in the library: show the paper's card, with Add.
+            if LibraryAdd.parse(link.key) != nil { requestAdd = link.key; showLibrary = true }
+            return
+        }
         openFolder(folder)
         if let id = activeID { pendingGoto = Goto(tab: id, page: link.page, quote: link.quote) }
     }
@@ -73,6 +82,13 @@ final class ReaderSession: ObservableObject {
     private var keyToFolder: [String: String] = [:]
     func folder(forCitekey key: String) -> String? {
         if store.meta(folder: key) != nil { return key }
+        // A DOI, arXiv id or bibcode of a library paper.
+        if let id = LibraryAdd.parse(key), keyToFolder[key] == nil {
+            let t = id.text.lowercased()
+            if let p = store.allPapers().first(where: { p in
+                [p.meta.ids.doi, p.meta.ids.arxiv, p.meta.ids.bibcode].compactMap { $0?.lowercased() }.contains(t)
+            }) { keyToFolder[key] = p.folder; return p.folder }
+        }
         // Built on first use and again on a miss, so a paper added since
         // (the Add sheet, library_add) is found.
         if keyToFolder[key] == nil {
