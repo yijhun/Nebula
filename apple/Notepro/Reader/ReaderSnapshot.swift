@@ -221,7 +221,29 @@ enum ReaderSnapshot {
                     try? r.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("\(name).png"))
                 }
             }
+            let areas = pv.trackingAreas.filter { $0.options.contains(.mouseMoved) && ($0.owner as AnyObject?) === pv }
+            print("hover tracking areas on the reader view: \(areas.count)")
             if let sel = doc.findString("Fig. 1", withOptions: []).first, let page = sel.pages.first {
+                // The whole path a resting mouse takes: mouseMoved → timer → card.
+                pv.go(to: sel); pump(0.5)
+                let fb = sel.bounds(for: page)
+                let vp = pv.convert(CGPoint(x: fb.maxX - 2, y: fb.midY), from: page)
+                // From the rest step on (an offscreen window has no real mouse over it).
+                pv.scheduleHover(at: vp)
+                pump(1.2)
+                print("after resting on \"Fig. 1\": card shown \(ctrl.hoverCardShown)")
+                ctrl.closeHoverCard()
+                let clicked = ctrl.click(page: page, point: CGPoint(x: fb.maxX - 2, y: fb.midY), viewPoint: vp, in: pv)
+                print("after clicking \"Fig. 1\": handled \(clicked), card shown \(ctrl.hoverCardShown)")
+                ctrl.closeHoverCard()
+                if let folder = session.active?.folder,
+                   let f = (session.store.read([LibraryFigure].self, from: session.store.folder(folder).appendingPathComponent("figures.json")) ?? [])
+                    .first(where: { $0.located && !$0.isTable }), let fp = doc.page(at: f.page) {
+                    let r = ReaderAnnotations.rect(f.rect)
+                    let c = CGPoint(x: r.midX, y: r.midY)
+                    print("click inside \(f.label)'s image: target \(String(describing: ctrl.figureAt(page: fp, point: c))), handled \(ctrl.click(page: fp, point: c, viewPoint: pv.convert(c, from: fp), in: pv))")
+                    ctrl.closeHoverCard()
+                }
                 let b = sel.bounds(for: page)
                 let t = ctrl.hoverTarget(page: page, point: CGPoint(x: b.maxX - 2, y: b.midY))
                 print("hover on \"Fig. 1\" (p. \(doc.index(for: page) + 1)): \(String(describing: t))")
@@ -240,6 +262,26 @@ enum ReaderSnapshot {
             if let f, let folder = session.active?.folder {
                 FigurePins.pin(folder: folder, figure: f, cite: "test")
                 print("pinned: \(FigurePins.count) floating window(s)")
+                pump(1.0)
+                if let panel = NSApp.windows.compactMap({ $0 as? NSPanel }).last(where: { $0.isVisible && $0.title.hasPrefix("test") }),
+                   let v = panel.contentView {
+                    v.layoutSubtreeIfNeeded()
+                    func all(_ x: NSView) -> [NSView] { [x] + x.subviews.flatMap(all) }
+                    let pdfs = all(v).compactMap { $0 as? PinnedPDFView }
+                    let buttons = all(v).filter { String(describing: type(of: $0)).contains("Button") }.count
+                    print("pinned window \(Int(panel.frame.width))×\(Int(panel.frame.height)): PDF views \(pdfs.count), pages \(pdfs.first?.document?.pageCount ?? 0), page size \(pdfs.first?.document?.page(at: 0)?.bounds(for: .cropBox).size ?? .zero), PDF view \(pdfs.first.map { "\(Int($0.frame.width))×\(Int($0.frame.height))" } ?? "-"), scale \(String(format: "%.2f", pdfs.first?.scaleFactor ?? 0)), button-ish views \(buttons)")
+                    if let pv2 = pdfs.first { pv2.fit = false; pv2.zoomIn(nil); print("after zoom in: scale \(String(format: "%.2f", pv2.scaleFactor)), fit \(pv2.fit)") }
+                    if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                        v.cacheDisplay(in: v.bounds, to: rep)
+                        let flat = NSImage(size: v.bounds.size, flipped: false) { r in
+                            NSColor.windowBackgroundColor.setFill(); r.fill(); rep.draw(in: r); return true
+                        }
+                        if let t = flat.tiffRepresentation, let r = NSBitmapImageRep(data: t) {
+                            try? r.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("19-pinned.png"))
+                        }
+                    }
+                    panel.close()
+                }
             }
         }
 

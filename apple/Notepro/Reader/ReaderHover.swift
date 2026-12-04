@@ -167,15 +167,15 @@ struct HoverCard: View {
         Group {
             switch model.state {
             case .loading(let what):
-                HStack { ProgressView().controlSize(.small); Text(what).font(.caption).foregroundStyle(.secondary) }
+                HStack(spacing: 8) { ProgressView(); Text(what).font(.body).foregroundStyle(.secondary) }
             case .noReferences(let why), .noFigure(let why):
-                Text(why).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(why).font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             case .citation(let surname, let year, let matches):
                 if matches.isEmpty {
                     Text(String(format: LZ("這篇論文的 ADS 參考文獻裡找不到 %@ %@"), surname, year))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.body).foregroundStyle(.secondary)
                 } else {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 16) {
                         ForEach(matches.prefix(3)) { r in reference(r) }
                     }
                 }
@@ -183,65 +183,92 @@ struct HoverCard: View {
                 figure(folder, f, cite, image)
             }
         }
-        .padding(12)
-        .frame(width: 420, alignment: .leading)
+        .padding(18)
+        .frame(width: 540, alignment: .leading)
+        .controlSize(.large)
     }
 
     private func reference(_ r: ReferenceEntry) -> some View {
         let inLibrary = LibraryCatalog.shared.current().papers.first { p in
             p.meta.ids.bibcode == r.bibcode || (r.doi != nil && p.meta.ids.doi?.lowercased() == r.doi?.lowercased())
         }
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(LibraryEntry.plain(r.title)).font(.callout).bold().fixedSize(horizontal: false, vertical: true)
-            Text("\(r.authorLine) · \(r.year) · \(LibraryEntry.journal(r.pub))").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(LibraryEntry.plain(r.title)).font(.title3).bold().fixedSize(horizontal: false, vertical: true)
+            Text("\(r.authorLine) · \(r.year) · \(LibraryEntry.journal(r.pub))")
+                .font(.body).foregroundStyle(.secondary).lineLimit(2)
             if !r.abstract.isEmpty {
-                Text(r.abstract.replacingOccurrences(of: "</?[A-Za-z]+>", with: "", options: .regularExpression))
-                    .font(.caption).lineLimit(6).fixedSize(horizontal: false, vertical: true)
+                ScrollView {
+                    Text(r.abstract.replacingOccurrences(of: "</?[A-Za-z]+>", with: "", options: .regularExpression))
+                        .font(.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 180)
             }
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 if let p = inLibrary {
-                    Label(LZ("在論文庫"), systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.caption)
-                    Button(LZ("打開")) {
+                    Label(LZ("在論文庫"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    Button {
                         model.onClose()
                         if let u = URL(string: "nebula://paper/\(p.meta.citekey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? p.meta.citekey)") {
                             ReaderSession.shared.openLink(u)
                         }
-                    }
+                    } label: { Label(LZ("打開"), systemImage: "book") }
+                    .buttonStyle(.borderedProminent)
                 } else {
-                    Button(LZ("加入論文庫…")) {
+                    Button {
                         model.onClose()
                         ReaderSession.shared.requestAdd = r.bibcode
                         ReaderSession.shared.showLibrary = true
-                    }
+                    } label: { Label(LZ("加入論文庫…"), systemImage: "plus") }
+                    .buttonStyle(.borderedProminent)
                 }
-                Button("ADS") {
+                Button {
                     if let u = URL(string: "https://ui.adsabs.harvard.edu/abs/\(r.bibcode)/abstract") { NSWorkspace.shared.open(u) }
-                }
+                } label: { Label("ADS", systemImage: "safari") }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.link).font(.caption)
+            .font(.body)
         }
     }
 
     private func figure(_ folder: String, _ f: LibraryFigure, _ cite: String, _ image: NSImage?) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
             if let image {
-                Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 300)
+                Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 400)
                     .background(Color.white)
+                    .onDrag { FigurePins.dragProvider(folder: folder, figure: f, cite: cite) }
+                    .help(LZ("拖到 Keynote 就是 PDF"))
             } else if !f.located {
-                Text(LZ("這張圖還沒有框出位置")).font(.caption).foregroundStyle(.secondary)
+                Text(LZ("這張圖還沒有框出位置")).font(.body).foregroundStyle(.secondary)
             }
-            Text("\(f.label) · p. \(f.page + 1)").font(.caption).bold()
-            if !f.caption.isEmpty { Text(f.caption).font(.caption).lineLimit(5).fixedSize(horizontal: false, vertical: true) }
-            HStack(spacing: 12) {
-                Button(LZ("跳到這張圖")) {
+            Text("\(cite) · \(f.label) · p. \(f.page + 1)").font(.headline)
+            if !f.caption.isEmpty {
+                ScrollView {
+                    Text(f.caption).font(.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 140)
+            }
+            HStack(spacing: 10) {
+                Button {
                     model.onClose()
                     ReaderSession.shared.pendingGotoFigure(folder: folder, page: f.page)
-                }
+                } label: { Label(LZ("跳到這張圖"), systemImage: "arrow.turn.down.right") }
+                .buttonStyle(.bordered)
                 if f.located {
-                    Button(LZ("釘成浮動視窗")) { model.onClose(); FigurePins.pin(folder: folder, figure: f, cite: cite) }
+                    Button {
+                        model.onClose(); FigurePins.pin(folder: folder, figure: f, cite: cite)
+                    } label: { Label(LZ("釘成浮動視窗"), systemImage: "pin") }
+                    .buttonStyle(.bordered)
+                    Button {
+                        if let (data, _) = FigurePins.pdfFile(folder: folder, figure: f, cite: cite) {
+                            FigureClipboard.copy(data, name: "\(cite)-\(f.label)")
+                        }
+                        model.onClose()
+                    } label: { Label(LZ("複製 PDF"), systemImage: "doc.on.doc") }
+                    .buttonStyle(.borderedProminent)
+                    .help(LZ("在 Keynote 按 ⌘V 貼上"))
                 }
             }
-            .buttonStyle(.link).font(.caption)
+            .font(.body)
         }
     }
 }
@@ -270,11 +297,27 @@ enum FigurePins {
         return NSImage(data: data)
     }
 
+    /// The figure as a one-page PDF file (vector, or the paper's own
+    /// bitmap), for dragging into Keynote or the pasteboard.
+    static func pdfFile(folder: String, figure f: LibraryFigure, cite: String) -> (Data, URL)? {
+        let store = LibraryCatalog.shared.store
+        guard f.located, let m = store.meta(folder: folder), let name = m.pdf,
+              let doc = PDFDocument(url: store.folder(folder).appendingPathComponent(name)), let page = doc.page(at: f.page),
+              let data = FigureClipboard.croppedPDF(page: page, rect: ReaderAnnotations.rect(f.rect)),
+              let url = FigureClipboard.tempFile(data, name: "\(m.citekey)-\(f.label.replacingOccurrences(of: " ", with: ""))") else { return nil }
+        return (data, url)
+    }
+
+    static func dragProvider(folder: String, figure f: LibraryFigure, cite: String) -> NSItemProvider {
+        guard let (_, url) = pdfFile(folder: folder, figure: f, cite: cite) else { return NSItemProvider() }
+        return NSItemProvider(contentsOf: url) ?? NSItemProvider()
+    }
+
     static func pin(folder: String, figure f: LibraryFigure, cite: String) {
         guard let img = image(folder: folder, figure: f, maxSide: 1400) else { return }
         let aspect = img.size.height / max(img.size.width, 1)
-        let width: CGFloat = 420
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: width * aspect + 28),
+        let width: CGFloat = 520
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: width * aspect + 96),
                             styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel],
                             backing: .buffered, defer: false)
         panel.title = "\(cite) · \(f.label)"
@@ -283,13 +326,7 @@ enum FigurePins {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.contentView = NSHostingView(rootView:
-            VStack(spacing: 0) {
-                Image(nsImage: img).resizable().scaledToFit().background(Color.white)
-                if !f.caption.isEmpty {
-                    Text(f.caption).font(.caption2).lineLimit(1).truncationMode(.tail).padding(4).help(f.caption)
-                }
-            })
+        panel.contentView = NSHostingView(rootView: PinnedFigureView(folder: folder, figure: f, cite: cite, image: img))
         // Next to the previous pin, else near the top right of the screen.
         if let last = panels.last(where: \.isVisible) {
             panel.setFrameTopLeftPoint(NSPoint(x: last.frame.minX - 24, y: last.frame.maxY - 24))
@@ -302,4 +339,109 @@ enum FigurePins {
     }
 
     static var count: Int { panels.filter(\.isVisible).count }
+}
+
+/// A pinned figure: the image (drag it into Keynote), its caption, and
+/// buttons for the PDF and the page.
+/// The pinned figure as a one-page PDF in a PDFView: sharp at any zoom,
+/// pinch to zoom, scrolls when zoomed in.
+final class PinnedPDFView: PDFView {
+    /// Fit the figure to the window until the user zooms. Done here rather
+    /// than with autoScales, which fits once at zero size and stays at 10 %.
+    var fit = true { didSet { if fit { needsLayout = true } } }
+
+    override func layout() {
+        super.layout()
+        if fit, bounds.width > 10 { scaleFactor = scaleFactorForSizeToFit }
+    }
+
+    override func magnify(with event: NSEvent) {
+        fit = false
+        super.magnify(with: event)
+    }
+}
+
+struct PinnedPDF: NSViewRepresentable {
+    let data: Data
+    let control: PinnedZoom
+
+    func makeNSView(context: Context) -> PinnedPDFView {
+        let v = PinnedPDFView()
+        v.document = PDFDocument(data: data)
+        v.displayMode = .singlePage
+        v.displaysPageBreaks = false
+        v.backgroundColor = .white
+        v.autoScales = false
+        v.minScaleFactor = 0.1
+        v.maxScaleFactor = 16
+        control.view = v
+        return v
+    }
+    func updateNSView(_ v: PinnedPDFView, context: Context) {}
+}
+
+/// Zoom buttons for a pinned figure.
+@MainActor
+final class PinnedZoom: ObservableObject {
+    weak var view: PinnedPDFView?
+    func zoomIn() { view?.fit = false; view?.zoomIn(nil) }
+    func zoomOut() { view?.fit = false; view?.zoomOut(nil) }
+    func fit() { view?.fit = true }
+}
+
+/// A pinned figure: the figure (pinch or the buttons to zoom), its caption,
+/// and buttons for the PDF, Keynote and the page.
+struct PinnedFigureView: View {
+    let folder: String
+    let figure: LibraryFigure
+    let cite: String
+    let image: NSImage
+    @State private var copied = false
+    @StateObject private var zoom = PinnedZoom()
+    private let pdf: Data?
+
+    init(folder: String, figure: LibraryFigure, cite: String, image: NSImage) {
+        self.folder = folder; self.figure = figure; self.cite = cite; self.image = image
+        pdf = FigurePins.pdfFile(folder: folder, figure: figure, cite: cite)?.0
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let pdf {
+                PinnedPDF(data: pdf, control: zoom)
+            } else {
+                Image(nsImage: image).resizable().scaledToFit().background(Color.white)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                if !figure.caption.isEmpty {
+                    Text(figure.caption).font(.body).lineLimit(2).help(figure.caption)
+                }
+                HStack(spacing: 10) {
+                    Button {
+                        if let pdf {
+                            FigureClipboard.copy(pdf, name: "\(cite)-\(figure.label)")
+                            copied = true
+                        }
+                    } label: { Label(copied ? LZ("已複製") : LZ("複製 PDF"), systemImage: copied ? "checkmark" : "doc.on.doc") }
+                    .buttonStyle(.borderedProminent)
+                    // Drag this to Keynote (the figure itself scrolls and zooms).
+                    Label(LZ("拖到 Keynote"), systemImage: "hand.draw")
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+                        .onDrag { FigurePins.dragProvider(folder: folder, figure: figure, cite: cite) }
+                        .help(LZ("拖到 Keynote 就是 PDF"))
+                    Button {
+                        ReaderSession.shared.pendingGotoFigure(folder: folder, page: figure.page)
+                    } label: { Label(LZ("跳到這張圖"), systemImage: "arrow.turn.down.right") }
+                    .buttonStyle(.bordered)
+                    Spacer()
+                    Button { zoom.zoomOut() } label: { Image(systemName: "minus.magnifyingglass") }.help(LZ("縮小"))
+                    Button { zoom.fit() } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }.help(LZ("符合視窗"))
+                    Button { zoom.zoomIn() } label: { Image(systemName: "plus.magnifyingglass") }.help(LZ("放大"))
+                }
+            }
+            .padding(10)
+            .controlSize(.large)
+        }
+    }
 }
