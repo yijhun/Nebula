@@ -168,8 +168,11 @@ struct LibraryView: View {
             if index.loading { ProgressView().controlSize(.small) }
             Button { index.reload() } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.borderless).help(LZ("重新讀取論文庫"))
-            Button { adder.reset(); adder.queue = []; showAdd = true } label: { Image(systemName: "plus") }
-                .buttonStyle(.borderless).help(LZ("加入論文：DOI、arXiv、bibcode、網址或搜尋（也可以把 PDF 拖進來）"))
+            // A labelled button: the tab bar's bare "+" opens a paper, and
+            // two bare "+" one above the other were easy to mix up.
+            Button { adder.reset(); adder.queue = []; showAdd = true } label: { Label(LZ("加入論文"), systemImage: "plus") }
+                .buttonStyle(.bordered).controlSize(.small)
+                .help(LZ("加入論文：DOI、arXiv、bibcode、網址或搜尋（也可以把 PDF 拖進來）"))
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
     }

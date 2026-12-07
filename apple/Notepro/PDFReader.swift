@@ -193,11 +193,44 @@ final class PDFController: ObservableObject {
     }
 }
 
+/// A trackpad pinch goes to PDFKit's own scroll view, not to
+/// PDFView.magnify(with:), so "fit to window" (autoScales) stayed on and the
+/// next layout fitted the page again: the zoom jumped back. `observe` calls
+/// `zoomed` as that scroll view starts to magnify; keep the token.
+enum PDFPinch {
+    static func observe(_ view: PDFView, _ zoomed: @escaping () -> Void) -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveMagnifyNotification,
+                                               object: nil, queue: .main) { [weak view] n in
+            guard let view, let sv = n.object as? NSView, sv.isDescendant(of: view) else { return }
+            zoomed()
+        }
+    }
+}
+
 /// PDFView with a rubber-band figure-capture mode: while active, a drag draws
 /// a selection rectangle instead of selecting text; releasing hands the rect
 /// to `onCapture`. Escape (or the toolbar toggle) leaves the mode.
 class CapturePDFView: PDFView {
     var captureActive: () -> Bool = { false }
+
+    /// A pinch zooms and leaves "fit to window", so the zoom stays when
+    /// the window, full screen or a sidebar changes the layout.
+    override func magnify(with event: NSEvent) {
+        if autoScales { autoScales = false }
+        super.magnify(with: event)
+    }
+    override func smartMagnify(with event: NSEvent) {
+        if autoScales { autoScales = false }
+        super.smartMagnify(with: event)
+    }
+    private var pinch: NSObjectProtocol?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if pinch == nil, window != nil {
+            pinch = PDFPinch.observe(self) { [weak self] in if self?.autoScales == true { self?.autoScales = false } }
+        }
+    }
+    deinit { pinch.map(NotificationCenter.default.removeObserver) }
     var onCapture: ((CGRect) -> Void)?
 
     private var dragStart: CGPoint?

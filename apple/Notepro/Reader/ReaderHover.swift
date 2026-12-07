@@ -7,39 +7,96 @@ import AppKit
 // reference list; on "Fig. 3" or "Table 2" it shows that figure. A figure
 // can be pinned as a small floating window.
 
+/// What the citation's own words say about its authors, to tell apart
+/// references with the same first author and year: "Smith et al." (three or
+/// more), "Smith & Jones" (that second author), "Smith" alone (one author).
+/// All unset: nothing known (e.g. read from a reference-list entry).
+struct CiteHint: Equatable {
+    var etAl = false
+    var coauthor: String?
+    var single = false
+    static func from(etAl: Bool, coauthor: String?) -> CiteHint {
+        CiteHint(etAl: etAl, coauthor: coauthor, single: !etAl && coauthor == nil)
+    }
+}
+
 /// What is under the mouse.
 enum HoverTarget: Equatable {
-    case citation(surname: String, year: String)
+    case citation(surname: String, year: String, hint: CiteHint = CiteHint())
     case figure(label: String)
 }
 
 enum HoverText {
-    /// Words and years that may be a citation or a figure reference, read
-    /// from the line under the mouse (and the next one, for a citation
-    /// broken across lines).
-    static func target(word: String, line: String) -> HoverTarget? {
-        let w = word.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        guard !w.isEmpty else { return nil }
-        // Figure / table references: "Fig. 3", "Figs. 3 and 4", "Figure 3b", "Table A.1".
-        let figRe = #"(?i)\b(fig(?:ure)?s?\.?|tables?)\s*((?:[A-Z]\.)?\d+)[a-z]?"#
-        for m in LibraryFigures.matches(figRe, in: line) {
-            let kind = m[1].lowercased().hasPrefix("tab") ? "Table" : "Figure"
-            let num = m[2]
-            let wl = w.lowercased()
-            // The number itself ("3", "3b"), not any word starting with 3.
-            let wordNum = w.replacingOccurrences(of: #"[a-z]$"#, with: "", options: .regularExpression)
-            if wordNum == num || (wl.hasPrefix("fig") || wl.hasPrefix("tab")) && wl.hasPrefix(String(m[1].lowercased().prefix(3))) {
-                return .figure(label: "\(kind) \(num)")
-            }
+    /// A target and where its words are in the text (UTF-16 range).
+    struct Hit: Equatable {
+        let target: HoverTarget
+        let range: NSRange
+    }
+
+    static let figurePattern = #"(?i)\b(fig(?:ure)?s?\.?|tables?)\s*((?:[A-Z]\.)?\d+)[a-z]?"#
+    /// "Smith et al. (2020)", "Smith & Jones 2019a", "(Smith 2020)":
+    /// 1 surname, 2 "et al.", 3 second author, 4 year.
+    static let citationPattern = #"([A-Z][\p{L}'’\-]+)(?:\s+(et\s+al\.?)|\s+(?:and|&)\s*([A-Z][\p{L}'’\-]+))?,?\s*\(?((?:19|20)\d{2})[a-z]?"#
+    /// Capitalised words before a year that are not authors.
+    static let notAuthors: Set<String> = ["Fig", "Figs", "Figure", "Figures", "Table", "Tables", "Section", "Sect", "Eq", "Eqs",
+        "Equation", "Appendix", "In", "The", "Since", "During", "Until", "From", "After", "Before", "Between", "By", "On",
+        "Received", "Accepted", "Published", "Note", "January", "February", "March", "April", "May", "June", "July",
+        "August", "September", "October", "November", "December", "Jan", "Feb", "Mar", "Apr", "Jun", "Jul", "Aug",
+        "Sep", "Sept", "Oct", "Nov", "Dec"]
+
+    private static func regex(_ p: String) -> NSRegularExpression { try! NSRegularExpression(pattern: p) }
+    private static let figRe = regex(figurePattern), citeRe = regex(citationPattern)
+    private static let yearRe = regex(#"\b((?:19|20)\d{2})[a-z]?\b"#)
+    private static let joinerRe = regex(#"^[\s,;]*(?:[a-z][\s,;]+)*$"#)
+
+    /// The citation or figure reference whose words hold `offset` (a UTF-16
+    /// index into `text`, the character under the mouse). Only the one
+    /// actually pointed at: in "(Smith 2010; Jones 2010)" the second 2010
+    /// is Jones. A bare year after a citation ("Smith 2008, 2010",
+    /// "Smith et al. 2010a, b, 2012") belongs to it.
+    static func hit(in text: String, at offset: Int) -> Hit? {
+        let ns = text as NSString
+        let all = NSRange(location: 0, length: ns.length)
+        func holds(_ r: NSRange) -> Bool { offset >= r.location && offset < r.location + r.length }
+        func group(_ m: NSTextCheckingResult, _ i: Int) -> String? {
+            let r = m.range(at: i); return r.location == NSNotFound ? nil : ns.substring(with: r)
         }
-        // Citations: "Smith et al. (2020)", "Smith & Jones 2019a", "(Smith 2020)".
-        let citeRe = #"([A-Z][\p{L}'’\-]+)(?:\s+(?:et\s+al\.?|and|&)\s*(?:[A-Z][\p{L}'’\-]+)?)?,?\s*\(?((?:19|20)\d{2})[a-z]?"#
-        for m in LibraryFigures.matches(citeRe, in: line) {
-            let surname = m[1], year = m[2]
-            if ["Fig", "Figure", "Table", "Section", "Eq", "Equation", "In", "The"].contains(surname) { continue }
-            if w == surname || w.hasPrefix(year) { return .citation(surname: surname, year: year) }
+        for m in figRe.matches(in: text, range: all) where holds(m.range) {
+            let kind = (group(m, 1) ?? "").lowercased().hasPrefix("tab") ? "Table" : "Figure"
+            return Hit(target: .figure(label: "\(kind) \(group(m, 2) ?? "")"), range: m.range)
+        }
+        var cites: [(range: NSRange, surname: String, hint: CiteHint)] = []
+        for m in citeRe.matches(in: text, range: all) {
+            guard let surname = group(m, 1), !notAuthors.contains(surname), let year = group(m, 4) else { continue }
+            let hint = CiteHint.from(etAl: group(m, 2) != nil, coauthor: group(m, 3))
+            if holds(m.range) { return Hit(target: .citation(surname: surname, year: year, hint: hint), range: m.range) }
+            cites.append((m.range, surname, hint))
+        }
+        // A bare year: walk back over "," / ";" / "a," to the citation it continues.
+        let years = yearRe.matches(in: text, range: all)
+        guard let clicked = years.first(where: { holds($0.range) }), let year = group(clicked, 1) else { return nil }
+        var pos = clicked.range.location
+        for _ in 0..<8 {
+            func joins(_ end: Int) -> Bool {
+                guard end <= pos, pos - end <= 12 else { return false }
+                let gap = ns.substring(with: NSRange(location: end, length: pos - end))
+                return joinerRe.firstMatch(in: gap, range: NSRange(location: 0, length: (gap as NSString).length)) != nil
+            }
+            if let c = cites.last(where: { joins($0.range.location + $0.range.length) }) {
+                return Hit(target: .citation(surname: c.surname, year: year, hint: c.hint), range: clicked.range)
+            }
+            guard let prev = years.last(where: { $0.range.location < pos && joins($0.range.location + $0.range.length) }) else { return nil }
+            pos = prev.range.location
         }
         return nil
+    }
+
+    /// `hit` for a word in a line (tests and old callers): the word's first
+    /// occurrence in the line.
+    static func target(word: String, line: String) -> HoverTarget? {
+        let r = (line as NSString).range(of: word)
+        guard r.location != NSNotFound else { return nil }
+        return hit(in: line, at: r.location)?.target
     }
 
     /// "Smith, J., Doe, A. 2020, ApJ, 900, 1" (a reference-list entry, e.g.
@@ -52,7 +109,65 @@ enum HoverText {
     }
 }
 
-/// `Nebula --reader-cite-check [--library <dir>] [--limit N]`: for papers
+/// A target on a page and the words of it on the line pointed at (page space).
+struct HoverHit: Equatable {
+    let target: HoverTarget
+    let rect: CGRect?
+}
+
+enum HoverLocate {
+    /// The index in `page.string` of the character under `point`.
+    /// PDFPage.characterIndex(at:) counts differently from page.string
+    /// (it drifts by tens to hundreds of characters down a page), so the
+    /// word under the mouse is looked up in the string near that guess and
+    /// the occurrence whose own bounds are at the mouse is the one.
+    static func textIndex(page: PDFPage, point: CGPoint) -> Int? {
+        guard let s = page.string, let ws = page.selectionForWord(at: point),
+              let word = ws.string?.trimmingCharacters(in: .whitespacesAndNewlines), !word.isEmpty else { return nil }
+        let ns = s as NSString
+        let wb = ws.bounds(for: page)
+        guard wb.width > 0, wb.insetBy(dx: -2, dy: -2).contains(point) else { return nil }
+        let guess = min(max(page.characterIndex(at: point), 0), ns.length)
+        func search(_ lo: Int, _ hi: Int) -> Int? {
+            var best: (index: Int, d: CGFloat)?
+            var r = ns.range(of: word, range: NSRange(location: lo, length: hi - lo))
+            while r.location != NSNotFound {
+                if let b = page.selection(for: r)?.bounds(for: page) {
+                    let d = hypot(b.midX - wb.midX, b.midY - wb.midY)
+                    if d < (best?.d ?? 3) {
+                        let frac = b.width > 0 ? (point.x - b.minX) / b.width : 0
+                        best = (r.location + min(max(Int(frac * CGFloat(r.length)), 0), r.length - 1), d)
+                    }
+                }
+                let next = r.location + max(r.length, 1)
+                guard next < hi else { break }
+                r = ns.range(of: word, range: NSRange(location: next, length: hi - next))
+            }
+            return best?.index
+        }
+        return search(max(0, guess - 400), min(ns.length, guess + 800)) ?? search(0, ns.length)
+    }
+
+    /// The citation or figure reference whose words hold the character
+    /// under the mouse, read from the page's text around it (so a citation
+    /// broken across lines is whole).
+    static func hit(page: PDFPage, point: CGPoint) -> HoverHit? {
+        guard let ci = textIndex(page: page, point: point), let s = page.string else { return nil }
+        let ns = s as NSString
+        let lo = max(0, ci - 240), hi = min(ns.length, ci + 240)
+        // Same length: newlines become spaces, so offsets still line up.
+        let text = ns.substring(with: NSRange(location: lo, length: hi - lo))
+            .replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+        guard let h = HoverText.hit(in: text, at: ci - lo) else { return nil }
+        let r = NSRange(location: lo + h.range.location, length: h.range.length)
+        let rects = (page.selection(for: r)?.selectionsByLine() ?? []).map { $0.bounds(for: page) }
+        let rect = rects.first(where: { $0.insetBy(dx: -2, dy: -2).contains(point) })
+            ?? rects.min(by: { abs($0.midY - point.y) < abs($1.midY - point.y) })
+        return HoverHit(target: h.target, rect: rect)
+    }
+}
+
+/// `Nebula --reader-cite-check [--library <dir>] [--limit N] [--only <citekey>]`: for papers
 /// with a bibcode, how many in-text citations ("Smith et al. 2020") match
 /// exactly one entry of the paper's ADS reference list. Fetches each
 /// reference list once (kept in references.json).
@@ -65,18 +180,41 @@ enum CiteCheck {
         let limit = value("--limit").flatMap(Int.init) ?? 10
         var papers = 0, one = 0, several = 0, none = 0, noList = 0
         var misses: [String] = []
-        let re = #"([A-Z][\p{L}'’\-]+)(?:\s+(?:et\s+al\.?|and|&)\s*(?:[A-Z][\p{L}'’\-]+)?)?,?\s*\(?((?:19|20)\d{2})[a-z]?"#
-        for p in store.allPapers() where p.meta.ids.bibcode != nil && p.meta.pdf != nil {
+        var clicks = 0, clickedRight = 0, clickedOther = 0
+        var wrongClicks: [String] = []
+        let re = HoverText.citationPattern
+        let only = value("--only")
+        for p in store.allPapers() where p.meta.ids.bibcode != nil && p.meta.pdf != nil && (only == nil || p.folder == only || p.meta.citekey == only) {
             guard papers < limit, let doc = PDFDocument(url: store.folder(p.folder).appendingPathComponent(p.meta.pdf!)) else { continue }
             papers += 1
             guard let refs = PaperReferences.load(folder: p.folder, store: store), !refs.isEmpty else { noList += 1; continue }
             var seen = Set<String>()
+            // Click each citation's surname and year where they are drawn:
+            // the card must be for that citation, not a neighbour.
+            let citeRe = try! NSRegularExpression(pattern: HoverText.citationPattern)
+            for i in 0..<doc.pageCount {
+                guard let page = doc.page(at: i), let text = page.string else { continue }
+                let ns = text as NSString
+                for m in citeRe.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                    let surname = ns.substring(with: m.range(at: 1)), year = ns.substring(with: m.range(at: 4))
+                    if HoverText.notAuthors.contains(surname) { continue }
+                    for part in [m.range(at: 1), m.range(at: 4)] {
+                        guard let b = page.selection(for: NSRange(location: part.location, length: 1))?.bounds(for: page), b.width > 0 else { continue }
+                        clicks += 1
+                        let got = HoverLocate.hit(page: page, point: CGPoint(x: b.midX, y: b.midY))?.target
+                        if case .citation(let s, let y, _)? = got, s == surname, y == year { clickedRight += 1; continue }
+                        if got != nil { clickedOther += 1 }
+                        if got != nil || wrongClicks.count < 4, wrongClicks.count < 16 { wrongClicks.append("\(p.meta.citekey) p\(i + 1): \(surname) \(year) → \(got.map { "\($0)" } ?? "nothing")") }
+                    }
+                }
+            }
             for i in 0..<doc.pageCount {
                 for m in LibraryFigures.matches(re, in: doc.page(at: i)?.string ?? "") {
-                    let surname = m[1], year = m[2]
-                    if ["Fig", "Figure", "Table", "Section", "Eq", "Equation", "In", "The", "Received", "Accepted"].contains(surname) { continue }
+                    let surname = m[1], year = m[4]
+                    let hint = CiteHint.from(etAl: !m[2].isEmpty, coauthor: m[3].isEmpty ? nil : m[3])
+                    if HoverText.notAuthors.contains(surname) { continue }
                     guard seen.insert("\(surname) \(year)").inserted else { continue }
-                    switch PaperReferences.match(surname, year, in: refs).count {
+                    switch PaperReferences.match(surname, year, hint: hint, in: refs).count {
                     case 1: one += 1
                     case 0: none += 1; if misses.count < 12 { misses.append("\(p.meta.citekey): \(surname) \(year)") }
                     default: several += 1
@@ -88,6 +226,9 @@ enum CiteCheck {
         print(String(format: "%d papers (%d without an ADS reference list): %d distinct citations; one match %d (%.0f%%), several %d, none %d",
                      papers, noList, one + several + none, one, 100.0 * Double(one) / Double(total), several, none))
         for m in misses { print("  no match: \(m)") }
+        print(String(format: "clicks on a citation's surname or year: %d, found that citation %d (%.1f%%), another one %d, nothing %d",
+                     clicks, clickedRight, 100.0 * Double(clickedRight) / Double(max(1, clicks)), clickedOther, clicks - clickedRight - clickedOther))
+        for w in wrongClicks { print("  wrong: \(w)") }
         exit(0)
     }
 }
@@ -135,13 +276,31 @@ enum PaperReferences {
     }
 
     /// References whose first author and year match an in-text citation.
-    static func match(_ surname: String, _ year: String, in refs: [ReferenceEntry]) -> [ReferenceEntry] {
+    /// When several do, the citation's own words narrow them: "& Jones" is
+    /// the second author, "et al." three or more authors, a lone surname
+    /// one author (kept only if that leaves something).
+    static func match(_ surname: String, _ year: String, hint: CiteHint = CiteHint(), in refs: [ReferenceEntry]) -> [ReferenceEntry] {
         let s = fold(surname)
         func family(_ a: String) -> String { fold(a.split(separator: ",").first.map(String.init) ?? a) }
-        let first = refs.filter { $0.year == year && (fold($0.firstSurname) == s || fold($0.firstSurname).hasSuffix(" " + s)) }
-        if !first.isEmpty { return first }
-        // The word under the mouse may be the second author ("Zhang & Ho 1997").
-        return refs.filter { $0.year == year && $0.authors.count > 1 && family($0.authors[1]) == s }
+        var found = refs.filter { $0.year == year && (fold($0.firstSurname) == s || fold($0.firstSurname).hasSuffix(" " + s)) }
+        if found.isEmpty {
+            // The word may be the second author ("Zhang & Ho 1997").
+            return refs.filter { $0.year == year && $0.authors.count > 1 && family($0.authors[1]) == s }
+        }
+        if found.count > 1 {
+            let narrower: [ReferenceEntry]
+            if let co = hint.coauthor.map(fold) {
+                narrower = found.filter { $0.authors.count == 2 && family($0.authors[1]) == co }
+            } else if hint.etAl {
+                narrower = found.filter { $0.authors.count >= 3 }
+            } else if hint.single {
+                narrower = found.filter { $0.authors.count == 1 }
+            } else {
+                narrower = found
+            }
+            if !narrower.isEmpty { found = narrower }
+        }
+        return found
     }
 }
 
@@ -359,6 +518,17 @@ final class PinnedPDFView: PDFView {
         fit = false
         super.magnify(with: event)
     }
+    override func smartMagnify(with event: NSEvent) {
+        fit = false
+        super.smartMagnify(with: event)
+    }
+    /// The pinch itself goes to the scroll view inside (see PDFPinch).
+    private var pinch: NSObjectProtocol?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if pinch == nil, window != nil { pinch = PDFPinch.observe(self) { [weak self] in self?.fit = false } }
+    }
+    deinit { pinch.map(NotificationCenter.default.removeObserver) }
 }
 
 struct PinnedPDF: NSViewRepresentable {

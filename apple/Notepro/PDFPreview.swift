@@ -21,6 +21,8 @@ struct PDFPreview: NSViewRepresentable {
         var loadedVersion = -1
         var appliedTargetVersion = -1
         weak var pdfView: PDFView?
+        var pinch: NSObjectProtocol?
+        deinit { pinch.map(NotificationCenter.default.removeObserver) }
         var onReverse: ((Int, CGFloat, CGFloat) -> Void)?
         init(onReverse: ((Int, CGFloat, CGFloat) -> Void)?) {
             self.onReverse = onReverse
@@ -50,6 +52,7 @@ struct PDFPreview: NSViewRepresentable {
         g.numberOfClicksRequired = 2
         view.addGestureRecognizer(g)
         context.coordinator.pdfView = view
+        context.coordinator.pinch = PDFPinch.observe(view) { [weak view] in view?.autoScales = false }
         return view
     }
 

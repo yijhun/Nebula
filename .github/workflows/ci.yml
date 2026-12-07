@@ -37,6 +37,8 @@ jobs:
         run: npm run typecheck
       - name: Browser extension (page detection, bookmarklet in sync)
         run: node browser-extension/test/find.test.mjs
+      - name: Localization keys not repeated (a repeat crashes the app)
+        run: python3 apple/check-localization.py
 
   latex-e2e:
     name: web-core e2e (Markdown → LaTeX → PDF via Tectonic)
