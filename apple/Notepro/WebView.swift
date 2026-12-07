@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 final class ImageDropWebView: WKWebView {
     /// Called with raw image bytes + a suggested filename extension.
     var onImageData: ((Data, String) -> Void)?
+    /// A paper figure dragged from the reader: PNG, file name, source line.
+    var onFigure: ((Data, String, String) -> Void)?
     /// Called when this editor takes keyboard focus or is clicked — how a
     /// split window learns which pane the user is working in. (WKWebView eats
     /// mouse events, so SwiftUI tap gestures on the pane never fire.)
@@ -33,6 +35,7 @@ final class ImageDropWebView: WKWebView {
                         options: [.urlReadingFileURLsOnly: true]) as? [URL])?.isEmpty == false
     }
     private func wantsNativeHandling(_ pb: NSPasteboard) -> Bool {
+        if FigureDrag.info(pb) != nil { return true }  // a reader figure (its PDF file + which figure)
         guard !hasFileURLs(pb) else { return false }   // DOM handles real files
         if Self.dataTypes.contains(where: { pb.data(forType: $0) != nil }) { return true }
         return pb.canReadObject(forClasses: [NSFilePromiseReceiver.self], options: nil)
@@ -113,6 +116,11 @@ final class ImageDropWebView: WKWebView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let pb = sender.draggingPasteboard
         guard wantsNativeHandling(pb) else { return super.performDragOperation(sender) }
+        if FigureDrag.info(pb) != nil {
+            guard let f = FigureDrag.forNote(pb) else { return false }
+            onFigure?(f.png, f.name, f.caption)
+            return true
+        }
         // Direct data flavors first (Keynote canvas objects give PDF + TIFF).
         for type in Self.dataTypes {
             if let data = pb.data(forType: type) {
@@ -203,6 +211,9 @@ struct WebView: NSViewRepresentable {
         webView.setValue(false, forKey: "drawsBackground") // avoid white flash
         webView.onImageData = { [weak model] data, ext in
             model?.saveImageBytes(data, ext: ext)
+        }
+        webView.onFigure = { [weak model] png, name, caption in
+            model?.saveImageBytes(png, name: name, caption: caption)
         }
         webView.onFocus = { [weak model] in
             guard let model else { return }

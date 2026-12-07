@@ -40,9 +40,17 @@ enum HoverText {
     /// Capitalised words before a year that are not authors.
     static let notAuthors: Set<String> = ["Fig", "Figs", "Figure", "Figures", "Table", "Tables", "Section", "Sect", "Eq", "Eqs",
         "Equation", "Appendix", "In", "The", "Since", "During", "Until", "From", "After", "Before", "Between", "By", "On",
-        "Received", "Accepted", "Published", "Note", "January", "February", "March", "April", "May", "June", "July",
+        "Received", "Accepted", "Published", "Note"]
+    /// Months: a date ("May 2010") when alone before the year, but also
+    /// surnames, so "May et al. 2010" and "March & Smith 2010" are citations.
+    static let months: Set<String> = ["January", "February", "March", "April", "May", "June", "July",
         "August", "September", "October", "November", "December", "Jan", "Feb", "Mar", "Apr", "Jun", "Jul", "Aug",
         "Sep", "Sept", "Oct", "Nov", "Dec"]
+
+    static func isAuthor(_ word: String, _ hint: CiteHint) -> Bool {
+        if notAuthors.contains(word) { return false }
+        return !months.contains(word) || hint.etAl || hint.coauthor != nil
+    }
 
     private static func regex(_ p: String) -> NSRegularExpression { try! NSRegularExpression(pattern: p) }
     private static let figRe = regex(figurePattern), citeRe = regex(citationPattern)
@@ -67,8 +75,9 @@ enum HoverText {
         }
         var cites: [(range: NSRange, surname: String, hint: CiteHint)] = []
         for m in citeRe.matches(in: text, range: all) {
-            guard let surname = group(m, 1), !notAuthors.contains(surname), let year = group(m, 4) else { continue }
+            guard let surname = group(m, 1), let year = group(m, 4) else { continue }
             let hint = CiteHint.from(etAl: group(m, 2) != nil, coauthor: group(m, 3))
+            guard isAuthor(surname, hint) else { continue }
             if holds(m.range) { return Hit(target: .citation(surname: surname, year: year, hint: hint), range: m.range) }
             cites.append((m.range, surname, hint))
         }
@@ -197,7 +206,8 @@ enum CiteCheck {
                 let ns = text as NSString
                 for m in citeRe.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
                     let surname = ns.substring(with: m.range(at: 1)), year = ns.substring(with: m.range(at: 4))
-                    if HoverText.notAuthors.contains(surname) { continue }
+                    let hint = CiteHint.from(etAl: m.range(at: 2).location != NSNotFound, coauthor: m.range(at: 3).location != NSNotFound ? "" : nil)
+                    if !HoverText.isAuthor(surname, hint) { continue }
                     for part in [m.range(at: 1), m.range(at: 4)] {
                         guard let b = page.selection(for: NSRange(location: part.location, length: 1))?.bounds(for: page), b.width > 0 else { continue }
                         clicks += 1
@@ -212,7 +222,7 @@ enum CiteCheck {
                 for m in LibraryFigures.matches(re, in: doc.page(at: i)?.string ?? "") {
                     let surname = m[1], year = m[4]
                     let hint = CiteHint.from(etAl: !m[2].isEmpty, coauthor: m[3].isEmpty ? nil : m[3])
-                    if HoverText.notAuthors.contains(surname) { continue }
+                    if !HoverText.isAuthor(surname, hint) { continue }
                     guard seen.insert("\(surname) \(year)").inserted else { continue }
                     switch PaperReferences.match(surname, year, hint: hint, in: refs).count {
                     case 1: one += 1
@@ -469,7 +479,8 @@ enum FigurePins {
 
     static func dragProvider(folder: String, figure f: LibraryFigure, cite: String) -> NSItemProvider {
         guard let (_, url) = pdfFile(folder: folder, figure: f, cite: cite) else { return NSItemProvider() }
-        return NSItemProvider(contentsOf: url) ?? NSItemProvider()
+        let key = LibraryCatalog.shared.store.meta(folder: folder)?.citekey ?? ""
+        return FigureDrag.provider(file: url, .init(citekey: key, label: f.label, page: f.page))
     }
 
     static func pin(folder: String, figure f: LibraryFigure, cite: String) {
