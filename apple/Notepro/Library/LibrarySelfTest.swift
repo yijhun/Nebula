@@ -393,6 +393,7 @@ enum LibrarySelfTest {
             print("  FAIL  fixture: \(error)")
             failures += 1
         }
+        FigureOverlaySelfTest.run(check)
         print(failures == 0 ? "\nLibrary self-test passed." : "\nLibrary self-test FAILED (\(failures)).")
         exit(failures == 0 ? 0 : 1)
     }

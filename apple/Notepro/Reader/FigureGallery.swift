@@ -224,6 +224,29 @@ final class FigureGallery: ObservableObject {
         status = LZ("已複製 PDF，可直接貼進 Keynote")
     }
 
+    /// The figure as a PNG with its white background made transparent.
+    func copyCutout(_ g: GalleryFigure) {
+        guard g.fig.located else { status = LZ("這張圖還沒有框出位置，沒辦法複製"); return }
+        status = LZ("去背中…")
+        let store = store, name = Self.fileName(g) + "-transparent"
+        Task.detached(priority: .userInitiated) {
+            let img = OverlayModel.cutout(g, store: store)
+            await MainActor.run {
+                self.status = img.map { OverlayClipboard.copyPNG($0, name: name) } == true
+                    ? LZ("已複製透明 PNG，可直接貼進 Keynote") : LZ("這張圖畫不出來")
+            }
+        }
+    }
+
+    /// Figures into the overlay window, each as a layer.
+    func overlay(_ figs: [GalleryFigure]) {
+        let ok = figs.filter(\.fig.located)
+        guard !ok.isEmpty else { status = LZ("這張圖還沒有框出位置，沒辦法疊圖"); return }
+        ok.forEach { OverlayModel.shared.add($0) }
+        AppWindows.openWindow?(id: "overlay")
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     func copyCitation(_ g: GalleryFigure) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString("\(g.cite), \(g.fig.label)", forType: .string)
@@ -562,6 +585,8 @@ struct FigureGalleryView: View {
     @ViewBuilder private func menu(_ g: GalleryFigure) -> some View {
         Button(LZ("在閱讀器打開這一頁")) { gallery.open(g) }
         Button(LZ("複製 PDF（給 Keynote）")) { gallery.copyPDF(g) }.disabled(!g.fig.located)
+        Button(LZ("複製去背 PNG（白底變透明）")) { gallery.copyCutout(g) }.disabled(!g.fig.located)
+        Button(LZ("疊圖／去背…")) { gallery.overlay([g]) }.disabled(!g.fig.located)
         Button(LZ("複製出處")) { gallery.copyCitation(g) }
         Button(gallery.board.contains(g.id) ? LZ("從比較板移除") : LZ("加到比較板")) { gallery.toggleBoard(g) }
         Button(LZ("只看這篇論文的圖")) { gallery.paperFilter = g.folder }
@@ -613,6 +638,7 @@ struct FigureGalleryView: View {
                         Button(gallery.board.contains(g.id) ? LZ("移出比較板") : LZ("加到比較板")) { gallery.toggleBoard(g) }
                     }
                     HStack {
+                        Button(LZ("疊圖／去背")) { gallery.overlay([g]) }.disabled(!g.fig.located)
                         Button(LZ("問 Claude")) { gallery.askClaude([g]) }
                         Button(LZ("釘選")) { FigurePins.pin(folder: g.folder, figure: g.fig, cite: g.cite) }.disabled(!g.fig.located)
                         Button(g.fig.located ? LZ("重新框") : LZ("在閱讀器框出")) { gallery.locateInReader(g) }
@@ -643,6 +669,9 @@ struct FigureGalleryView: View {
                 Text(LZ("比較板")).font(.headline)
                 Text("\(gallery.board.count)").foregroundStyle(.secondary)
                 Spacer()
+                Button(LZ("疊圖")) { gallery.overlay(gallery.boardFigures) }
+                    .disabled(gallery.board.isEmpty)
+                    .help(LZ("把比較板上的圖疊在一起，去背、對齊後匯出"))
                 Button(LZ("請 Claude 比較")) { gallery.askClaude(gallery.boardFigures) }
                     .disabled(gallery.board.count < 2)
                 Button(LZ("存成筆記")) {
@@ -669,6 +698,7 @@ struct FigureGalleryView: View {
                             .onTapGesture { gallery.selection = g.id }
                             .onDrag { dragProvider(g) }
                             .contextMenu {
+                                Button(LZ("疊圖／去背…")) { gallery.overlay([g]) }.disabled(!g.fig.located)
                                 Button(LZ("從比較板移除")) { gallery.toggleBoard(g) }
                                 Button(LZ("在閱讀器打開這一頁")) { gallery.open(g) }
                             }
