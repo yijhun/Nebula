@@ -191,6 +191,33 @@ enum SaveSelfTest {
         var refused = false
         do { _ = try ImageEdit.load(gif) } catch { refused = (error as? ImageEdit.Failure) == .unsupported("gif") }
         check(refused && (try? Data(contentsOf: gif)) == gifBytes, "GIFs are refused and untouched")
+        // A %-encoded ref (`![](my%20image.png)`) names the file with the space,
+        // for the editor exactly as for the preview.
+        let spaced = assets.appendingPathComponent("my image.png")
+        writeImage(tone, spaced, .png)
+        let hit = ImageSchemeHandler.resolve(ref: ImageSchemeHandler.decoded("my%20image.png"),
+                                             base: assets.path, vault: root.path)
+        check(hit?.resolvingSymlinksInPath() == spaced.resolvingSymlinksInPath(),
+              "a %-encoded ref opens the file the preview shows")
+
+        // A multi-page TIFF would lose every page but the first: refused.
+        let tiff = assets.appendingPathComponent("pages.tiff")
+        if let d = CGImageDestinationCreateWithURL(tiff as CFURL, UTType.tiff.identifier as CFString, 2, nil) {
+            CGImageDestinationAddImage(d, tone, nil); CGImageDestinationAddImage(d, tone, nil)
+            CGImageDestinationFinalize(d)
+        }
+        let tiffBytes = try? Data(contentsOf: tiff)
+        var pagesRefused = false
+        do { _ = try ImageEdit.load(tiff) } catch { pagesRefused = (error as? ImageEdit.Failure) == .multiPage }
+        check(pagesRefused && tiffBytes != nil && (try? Data(contentsOf: tiff)) == tiffBytes,
+              "multi-page TIFFs are refused and untouched")
+        if let one = try? ImageEdit.load(png) {
+            var saveRefused = false
+            do { _ = try ImageEdit.save(one.image, over: tiff, like: one, vaultRoot: root) }
+            catch { saveRefused = (error as? ImageEdit.Failure) == .multiPage }
+            check(saveRefused && (try? Data(contentsOf: tiff)) == tiffBytes,
+                  "saving over a multi-page TIFF is refused too")
+        } else { check(false, "saving over a multi-page TIFF is refused too") }
         check(!ImageEdit.isEditable(assets.appendingPathComponent("x.webp"))
               && !ImageEdit.isEditable(assets.appendingPathComponent("x.svg")), "WebP and SVG are refused")
     }

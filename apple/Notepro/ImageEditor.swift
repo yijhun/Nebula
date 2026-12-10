@@ -16,11 +16,12 @@ enum ImageEdit {
     static let editable: Set<String> = ["png", "jpg", "jpeg", "tif", "tiff"]
 
     enum Failure: LocalizedError, Equatable {
-        case unsupported(String), unreadable, encodeFailed, backupFailed
+        case unsupported(String), unreadable, multiPage, encodeFailed, backupFailed
         var errorDescription: String? {
             switch self {
             case .unsupported(let ext): return LZ("這種格式不能裁切或旋轉：") + (ext.isEmpty ? "?" : ext)
             case .unreadable: return LZ("讀不到這張圖片")
+            case .multiPage: return LZ("多頁圖片不能裁切或旋轉（只會留下第一頁）")
             case .encodeFailed: return LZ("圖片編碼失敗，原檔沒有變動")
             case .backupFailed: return LZ("備份原圖失敗，原檔沒有變動")
             }
@@ -42,6 +43,8 @@ enum ImageEdit {
               let type = CGImageSourceGetType(src),
               (CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []).contains(type as String)
         else { throw Failure.unreadable }
+        // A multi-page TIFF would be saved back as its first page alone.
+        guard CGImageSourceGetCount(src) == 1 else { throw Failure.multiPage }
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] ?? [:]
         let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
         let img: CGImage?
@@ -163,6 +166,10 @@ enum ImageEdit {
               let back = CGImageSourceCreateImageAtIndex(s, 0, nil),
               back.width == img.width, back.height == img.height
         else { throw Failure.encodeFailed }
+        // The file may have changed since it was loaded: never flatten pages.
+        if let src = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(src) > 1 {
+            throw Failure.multiPage
+        }
         let backup = try backupOriginal(url, vaultRoot: vaultRoot, now: now)
         try data.write(to: url, options: .atomic)
         return backup

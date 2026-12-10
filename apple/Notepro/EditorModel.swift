@@ -328,7 +328,10 @@ final class EditorModel: ObservableObject, Identifiable {
     /// Right-click on a preview image → open the crop / rotate sheet for the
     /// exact file the preview resolved (same lookup as the npimg:// handler).
     private func editImage(_ body: [String: Any]) {
-        guard let ref = body["ref"] as? String, !ref.isEmpty else { return }
+        guard let raw = body["ref"] as? String, !raw.isEmpty else { return }
+        // Decoded exactly as the npimg:// handler does, so the sheet opens the
+        // file the preview shows (`my%20image.png` → `my image.png`).
+        let ref = ImageSchemeHandler.decoded(raw)
         if ref.range(of: "^(https?|data):", options: [.regularExpression, .caseInsensitive]) != nil {
             statusText = LZ("只能編輯資料夾裡的圖片"); return
         }
