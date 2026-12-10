@@ -27,7 +27,7 @@ import { convertProject } from "../latex/project.js";
 import { latexToMarkdown } from "../latex/to-markdown.js";
 import { lintLatex } from "./lint.js";
 import { skeletonFor } from "../latex/builtin-templates.js";
-import { renderHtml, setCiteLabelResolver, getLastCiteKeys, setBasePaths } from "./preview.js";
+import { renderHtml, setCiteLabelResolver, getLastCiteKeys, setBasePaths, bumpImageVersion, refFromImgSrc } from "./preview.js";
 import { guessCiteLabel } from "./citeLabel.js";
 import { createCiteLookup } from "./citeLookup.js";
 import { replaceDocument, undoHistory } from "./loadDocument.js";
@@ -577,6 +577,12 @@ const api = {
     view.dispatch({ effects: refreshLivePreview.of() });
     scheduleRender();
   },
+  /** An image file was rewritten on disk (crop/rotate): re-fetch every image. */
+  reloadImages(): void {
+    bumpImageVersion();
+    view.dispatch({ effects: refreshLivePreview.of() });
+    scheduleRender();
+  },
   /** Insert text at the cursor (used by drag-and-drop image insertion). */
   insertText(text: string): void {
     const pos = view.state.selection.main.head;
@@ -776,6 +782,17 @@ function boot(): void {
     resizing = null;
     if (ref) setImageWidth(ref, w);
   });
+
+  // Right-click a vault image (preview pane or inline Live Preview) → native
+  // crop / rotate sheet for that file. Web/data images keep the normal menu.
+  document.addEventListener("contextmenu", (e) => {
+    const img = (e.target as HTMLElement)?.closest("img") as HTMLImageElement | null;
+    const ref = img ? refFromImgSrc(img.getAttribute("src") ?? "") : null;
+    if (!ref) return;
+    e.preventDefault();
+    e.stopPropagation();
+    postToHost({ type: "editImage", ref });
+  }, true);
 
   // Single click: open a [[wikilink]] (links stay one-click).
   previewEl?.addEventListener("click", (e) => {

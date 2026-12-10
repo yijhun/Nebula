@@ -218,6 +218,7 @@ final class EditorModel: ObservableObject, Identifiable {
     private var vimObserver: NSObjectProtocol?
     private var configObserver: NSObjectProtocol?
     private var noteListObserver: NSObjectProtocol?
+    private var imagesObserver: NSObjectProtocol?
     private var noteNamesCache: [String] = []
     init() {
         Self.live.add(self)
@@ -231,6 +232,12 @@ final class EditorModel: ObservableObject, Identifiable {
         configObserver = NotificationCenter.default.addObserver(
             forName: .noteproConfigChanged, object: nil, queue: .main
         ) { [weak self] _ in self?.applyConfig() }
+        imagesObserver = NotificationCenter.default.addObserver(
+            forName: .noteproImagesChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self, self.webReady else { return }
+            self.webView?.evaluateJavaScript("window.notepro.reloadImages && window.notepro.reloadImages()")
+        }
         noteListObserver = NotificationCenter.default.addObserver(
             forName: .noteproNoteList, object: nil, queue: .main
         ) { [weak self] note in
@@ -316,6 +323,23 @@ final class EditorModel: ObservableObject, Identifiable {
         } catch {
             statusText = "圖片寫入失敗: \(error.localizedDescription)"
         }
+    }
+
+    /// Right-click on a preview image → open the crop / rotate sheet for the
+    /// exact file the preview resolved (same lookup as the npimg:// handler).
+    private func editImage(_ body: [String: Any]) {
+        guard let ref = body["ref"] as? String, !ref.isEmpty else { return }
+        if ref.range(of: "^(https?|data):", options: [.regularExpression, .caseInsensitive]) != nil {
+            statusText = LZ("只能編輯資料夾裡的圖片"); return
+        }
+        let base = currentURL?.deletingLastPathComponent().path ?? ""
+        guard let file = ImageSchemeHandler.resolve(ref: ref, base: base, vault: vaultRoot?.path ?? "") else {
+            statusText = LZ("找不到圖片檔：") + ref; return
+        }
+        guard ImageEdit.isEditable(file) else {
+            statusText = ImageEdit.Failure.unsupported(file.pathExtension.lowercased()).localizedDescription; return
+        }
+        NotificationCenter.default.post(name: .noteproEditImage, object: nil, userInfo: ["url": file])
     }
 
     /// Menu command: paste the clipboard's image (Keynote object, screenshot…)
@@ -530,6 +554,7 @@ final class EditorModel: ObservableObject, Identifiable {
             return
         }
         if type == "dropImage" { saveDroppedImage(body); return }
+        if type == "editImage" { editImage(body); return }
         if type == "dragFigure" { beginFigureDrag(body); return }
         if type == "copyVectorPDF" { copyVectorPDF(body); return }
         if type == "pickFigure" {
@@ -1173,6 +1198,7 @@ final class EditorModel: ObservableObject, Identifiable {
         if let vimObserver { NotificationCenter.default.removeObserver(vimObserver) }
         if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
         if let noteListObserver { NotificationCenter.default.removeObserver(noteListObserver) }
+        if let imagesObserver { NotificationCenter.default.removeObserver(imagesObserver) }
         if let mirrorJumpObserver { NotificationCenter.default.removeObserver(mirrorJumpObserver) }
         // A force-closed preview window may never get onDisappear → decrement
         // here too so the source doesn't keep broadcasting forever.

@@ -37,6 +37,10 @@ extension Notification.Name {
     static let nebulaShowReader = Notification.Name("NebulaShowReader")
     /// Open the figure picker for a cited paper. userInfo["citekey"/"title"]: String
     static let noteproPickFigure = Notification.Name("NoteproPickFigure")
+    /// Open the crop / rotate sheet for a vault image. userInfo["url"]: URL
+    static let noteproEditImage = Notification.Name("NoteproEditImage")
+    /// An image file was rewritten on disk: every editor re-fetches its images.
+    static let noteproImagesChanged = Notification.Name("NoteproImagesChanged")
 }
 
 /// Default editable AI presets ("label | instruction" per line).
