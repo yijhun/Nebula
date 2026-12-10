@@ -100,7 +100,7 @@ function applyLivePreview(): void {
   view.dispatch({ effects: lpCompartment.reconfigure(want ? livePreview : []) });
 }
 
-// --- Citation labels (author-year), fetched from Zotero, cached ---------------
+// --- Citation labels (author-year), fetched from the library, cached ---------
 const citeLookup = createCiteLookup({
   fetch: (keys) => call("zotero.meta", { keys }),
   onLabels: () => scheduleRender(), // re-render with the real labels
@@ -354,7 +354,7 @@ const api = {
   diagram3dStudio(): void { openDiagram3dStudio(view); },
   /** The citekey at/around the cursor — from `[@key]`, `[@key; @key2]`, or
    * `\cite{key}` / `\citep{...}` etc. Returns "" if the cursor isn't on one.
-   * Used by "open in Zotero". */
+   * Used by "open in the library". */
   citeAtCursor(): string {
     const pos = view.state.selection.main.head;
     const line = view.state.doc.lineAt(pos);
@@ -561,7 +561,7 @@ const api = {
   ai(): void {
     openAI(view);
   },
-  /** Trigger the Zotero cite picker programmatically (also bound to ⌘⇧K). */
+  /** Trigger the library cite picker programmatically (also bound to ⌘⇧K). */
   cite(): void {
     openCite((k) => api.insertCitation(k));
   },
@@ -804,7 +804,7 @@ function boot(): void {
       if (t) postToHost({ type: "openLink", target: t });
       return;
     }
-    // Click a citation pill → open that item in Zotero (Better BibTeX URI).
+    // Click a citation pill → open that paper in Nebula's reader.
     const cite = target?.closest(".np-cite") as HTMLElement | null;
     if (cite) {
       e.preventDefault();

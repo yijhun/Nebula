@@ -164,6 +164,15 @@ enum ReaderSelfTest {
                 pb.releaseGlobally()
             }
 
+            print("Citations open in Nebula, not Zotero")
+            if UserDefaults.standard.object(forKey: "zoteroEnabled") == nil {
+                check(!LibraryService.zoteroFallback, "the Zotero fallback is off unless turned on in Settings")
+            }
+            if !LibraryService.zoteroFallback {
+                check(!EditorModel.openCitation(citekey: "zzNoSuchPaper0000"),
+                      "a citekey the library lacks opens nothing (no zotero:// link)")
+            }
+
             print("Hover cards: citations and figure references")
             let line = "as shown by Quill et al. (2019) and Roe & Doe 2021a, the disk (Fig. 3b; see also Table 2)"
             check(HoverText.target(word: "Quill", line: line) == .citation(surname: "Quill", year: "2019", hint: .from(etAl: true, coauthor: nil)),

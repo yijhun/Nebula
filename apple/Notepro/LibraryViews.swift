@@ -12,7 +12,7 @@ struct LiteratureLibraryView: View {
     @EnvironmentObject var vault: VaultModel
     @EnvironmentObject var index: IndexService
     let onOpen: (URL) -> Void
-    let onChanged: (URL) -> Void        // a note was rewritten on disk (Zotero backfill)
+    let onChanged: (URL) -> Void        // a note was rewritten on disk (library backfill)
     let onClose: () -> Void
 
     @State private var tab = "literature"          // "literature" | "meeting"
@@ -20,7 +20,7 @@ struct LiteratureLibraryView: View {
     @State private var sortBy = "year"
     @State private var statusFilter = "all"        // papers only
     @State private var groupBySeries = true        // meetings: timeline per event
-    @State private var backfilling = Set<String>() // note paths with a Zotero fetch in flight
+    @State private var backfilling = Set<String>() // note paths with a library fetch in flight
     @State private var backfillMsg = ""
     @AppStorage("litReadPaths") private var readPathsData = Data()
 
@@ -194,10 +194,10 @@ struct LiteratureLibraryView: View {
                 Button { onOpen(e.url) } label: { Image(systemName: "doc.text") }
                     .buttonStyle(.borderless).help("開啟筆記")
                 if let cite = e.properties["cite"], !cite.isEmpty {
-                    Button { EditorModel.openInZotero(citekey: cite) } label: { Image(systemName: "books.vertical.circle") }
+                    Button {
+                        if !EditorModel.openCitation(citekey: cite) { backfillMsg = EditorModel.notInLibrary(cite) }
+                    } label: { Image(systemName: "doc.richtext") }
                         .buttonStyle(.borderless).help(LZ("在論文庫打開"))
-                    Button { EditorModel.openPDFInZotero(citekey: cite) } label: { Image(systemName: "doc.richtext") }
-                        .buttonStyle(.borderless).help(LZ("打開 PDF"))
                 }
                 if let urlStr = e.properties["url"], let u = URL(string: urlStr) {
                     Button { NSWorkspace.shared.open(u) } label: { Image(systemName: "safari") }
@@ -210,7 +210,7 @@ struct LiteratureLibraryView: View {
         .onTapGesture(count: 2) { onOpen(e.url) }
     }
 
-    /// Pull the item's full record from Zotero and fill the note's blank fields.
+    /// Pull the item's full record from the library and fill the note's blank fields.
     private func backfill(_ e: IndexEntry) {
         let path = e.url.path
         guard !backfilling.contains(path) else { return }

@@ -577,7 +577,7 @@ final class EditorModel: ObservableObject, Identifiable {
             return
         }
         if type == "openCite" {
-            if let key = body["key"] as? String { Self.openInZotero(citekey: key) }
+            if let key = body["key"] as? String { openCitation(key) }
             return
         }
         if type == "popoutPreview" {
@@ -736,12 +736,12 @@ final class EditorModel: ObservableObject, Identifiable {
     }
 
     /// Insert a citation for `key` at the editor's cursor (used by the native
-    /// Zotero sidebar panel; the web cite popup inserts directly).
+    /// library sidebar panel; the web cite popup inserts directly).
     func insertCitation(_ key: String) {
         webView?.evaluateJavaScript("window.notepro.insertCitation(\(Self.jsStringLiteral(key)))")
     }
 
-    /// Menu-invoked: open the AI overlay / Zotero cite picker in this editor.
+    /// Menu-invoked: open the AI overlay / library cite picker in this editor.
     func triggerAI() { webView?.evaluateJavaScript("window.notepro.ai()") }
     func triggerCite() { webView?.evaluateJavaScript("window.notepro.cite()") }
 
@@ -782,47 +782,42 @@ final class EditorModel: ObservableObject, Identifiable {
         }
     }
 
-    /// Open the citation under the cursor in Zotero (Better BibTeX select URI).
-    func openCiteAtCursorInZotero() {
+    /// Open the paper of the citation under the cursor in Nebula's reader.
+    func openCiteAtCursor() {
         webView?.evaluateJavaScript("window.notepro.citeAtCursor()") { result, _ in
             guard let key = result as? String, !key.isEmpty else {
                 self.statusText = "游標不在引用上（把游標移到 [@key] 內）"; return
             }
-            Self.openInZotero(citekey: key)
+            self.openCitation(key)
         }
     }
 
-    /// Open the PDF attachment of the citation under the cursor in Zotero.
-    func openCitePDFAtCursor() {
-        webView?.evaluateJavaScript("window.notepro.citeAtCursor()") { result, _ in
-            guard let key = result as? String, !key.isEmpty else {
-                self.statusText = "游標不在引用上（把游標移到 [@key] 內）"; return
-            }
-            Self.openPDFInZotero(citekey: key)
-        }
+    /// The PDF of the citation under the cursor: the reader shows the PDF.
+    func openCitePDFAtCursor() { openCiteAtCursor() }
+
+    /// Opens `key` and says so in the status bar when the library lacks it.
+    func openCitation(_ key: String) {
+        if !Self.openCitation(citekey: key) { statusText = Self.notInLibrary(key) }
     }
 
-    /// Open a citekey in Zotero. Better BibTeX resolves `@citekey`; if Zotero
-    /// isn't running, macOS launches it first. Falls back to selecting by the
-    /// raw key (works for Zotero's own keys too).
-    static func openInZotero(citekey: String) {
-        if openInLibrary(citekey: citekey) { return }
-        let escaped = citekey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? citekey
-        guard let url = URL(string: "zotero://select/items/@\(escaped)") else { return }
-        NSWorkspace.shared.open(url)
+    static func notInLibrary(_ key: String) -> String {
+        String(format: LZ("論文庫沒有 [@%@]"), key)
     }
 
-    /// Open the item's PDF attachment in Zotero's built-in reader (annotations
-    /// stay in Zotero, so they round-trip). Better BibTeX resolves `@citekey`
-    /// and Zotero picks the item's first PDF attachment.
-    static func openPDFInZotero(citekey: String) {
-        if openInLibrary(citekey: citekey) { return }
+    /// Open a citekey's paper in Nebula's reader. A key the library lacks goes
+    /// to Zotero only when the Zotero fallback is on in Settings (off by
+    /// default); otherwise nothing opens and the result is false.
+    @discardableResult
+    static func openCitation(citekey: String) -> Bool {
+        if openInLibrary(citekey: citekey) { return true }
+        guard LibraryService.zoteroFallback else { return false }
         let escaped = citekey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? citekey
-        guard let url = URL(string: "zotero://open-pdf/library/items/@\(escaped)") else { return }
+        guard let url = URL(string: "zotero://select/items/@\(escaped)") else { return false }
         NSWorkspace.shared.open(url)
+        return true
     }
     /// Opens a library paper in Nebula's reader. False when the library
-    /// doesn't have the key (the caller then asks Zotero).
+    /// doesn't have the key.
     @discardableResult
     static func openInLibrary(citekey: String) -> Bool {
         guard LibraryCatalog.shared.current().paper(citekey) != nil,
@@ -1624,7 +1619,7 @@ final class EditorModel: ObservableObject, Identifiable {
             let keys = obj["keys"] as? [String] ?? []
             let format: ZoteroService.BibFormat = (obj["bibFormat"] as? String) == "bibtex" ? .bibtex : .biblatex
             let name = self.currentURL?.deletingPathExtension().lastPathComponent ?? "note"
-            // Auto-generate references.bib from Zotero for the cited keys.
+            // Generate references.bib from the library for the cited keys.
             if !keys.isEmpty { self.statusText = LZ("取得引用…") }
             LibraryService.exportBib(keys, format: format) { [weak self] zbib in
                 guard let self else { return }
@@ -2065,7 +2060,7 @@ final class EditorModel: ObservableObject, Identifiable {
             }
             self.open(texURL) // switches to LaTeX mode — editable right away
             self.statusText = "已轉為 LaTeX（輸出於 .notepro/latex）— 繼續編輯"
-            // Fetch the bibliography from Zotero asynchronously.
+            // Fetch the bibliography from the library asynchronously.
             self.writeReferencesBib(keys: keys, fallback: converterBib, in: dir, format: format)
         }
     }
@@ -2143,7 +2138,7 @@ final class EditorModel: ObservableObject, Identifiable {
         }
     }
 
-    /// Fetch cited entries from Zotero (async) and write references.bib into `dir`.
+    /// Fetch cited entries from the library (async) and write references.bib into `dir`.
     private func writeReferencesBib(keys: [String], fallback: String, in dir: URL,
                                     format: ZoteroService.BibFormat = .biblatex) {
         let target = dir.appendingPathComponent("references.bib")
@@ -2158,7 +2153,10 @@ final class EditorModel: ObservableObject, Identifiable {
             let bib = self.mergeLocalLib(zbib.isEmpty ? fallback : zbib)
             if !bib.isEmpty {
                 try? bib.write(to: target, atomically: true, encoding: .utf8)
-                self.statusText = "已寫入 references.bib（\(keys.count) 筆引用）"
+                let lacking = keys.filter { !bib.contains("{\($0),") }
+                self.statusText = lacking.isEmpty
+                    ? "已寫入 references.bib（\(keys.count) 筆引用）"
+                    : String(format: LZ("已寫入 references.bib；論文庫沒有：%@"), lacking.joined(separator: ", "))
             } else {
                 self.statusText = LZ("⚠ 論文庫沒有這些引用")
             }

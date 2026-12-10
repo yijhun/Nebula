@@ -39,8 +39,10 @@ enum ZoteroService {
         }
     }
 
-    /// Whether Zotero integration is enabled in Settings (default on).
-    static var enabled: Bool { UserDefaults.standard.object(forKey: "zoteroEnabled") as? Bool ?? true }
+    /// Whether keys the Nebula library lacks are looked up in Zotero
+    /// (Settings ▸ Zotero). Off unless the user turns it on: the library is
+    /// the source, and a miss must not launch Zotero or call its web API.
+    static var enabled: Bool { UserDefaults.standard.object(forKey: "zoteroEnabled") as? Bool ?? false }
 
     private static func rpc(_ method: String, _ params: [Any],
                             _ completion: @escaping (Result<Any, Error>) -> Void) {

@@ -64,7 +64,7 @@ enum ClaudeCodeLauncher {
         - 筆記是 Markdown + YAML frontmatter。`type:` 分類筆記：
           - `type: literature` — 文獻筆記（欄位：title/authors/year/journal/cite/doi/arxiv/url/zotero/pdf/status/topics）
           - `type: meeting` — 會議筆記（欄位：date/kind/speaker/event/title；章節：`## 重點` `## 待辦` `## 逐字稿`）
-        - 引用寫 `[@citekey]`（Pandoc 格式），citekey 對應 vault 根的 `references.bib` 或 Zotero。
+        - 引用寫 `[@citekey]`（Pandoc 格式），citekey 對應 Nebula 論文庫（`~/Nebula Library`）或 vault 根的 `references.bib`。
         - 雙鏈用 `[[筆記名]]`，圖片嵌入用 `![[圖.png]]`（附件在 Assets/ 或 Images/）。
         - 數學：行內 `$…$`、區塊 `$$…$$`。
         - 特殊程式碼區塊：```chart（數據圖，會轉 TikZ）、```tikz（原生 TikZ）、```calc（會計算的算式）。
