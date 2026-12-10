@@ -268,8 +268,7 @@ final class ImageSchemeHandler: NSObject, WKURLSchemeHandler {
         }
         let q = comps.queryItems ?? []
         func val(_ n: String) -> String {
-            let raw = q.first { $0.name == n }?.value ?? ""
-            return raw.removingPercentEncoding ?? raw   // ref/base/vault arrive %-encoded
+            Self.decoded(q.first { $0.name == n }?.value ?? "")   // ref/base/vault arrive %-encoded
         }
         guard let file = Self.resolve(ref: val("ref"), base: val("base"), vault: val("vault")),
               let data = try? Data(contentsOf: file) else {
@@ -286,6 +285,10 @@ final class ImageSchemeHandler: NSObject, WKURLSchemeHandler {
         task.didReceive(resp); task.didReceive(data); task.didFinish()
     }
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+
+    /// A query value as written in the note (`my%20image.png` → `my image.png`).
+    /// The image editor decodes refs the same way, so it edits the file shown.
+    static func decoded(_ raw: String) -> String { raw.removingPercentEncoding ?? raw }
 
     static func resolve(ref: String, base: String, vault: String) -> URL? {
         let fm = FileManager.default

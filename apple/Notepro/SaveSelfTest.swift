@@ -1,5 +1,7 @@
 import AppKit
 import SwiftUI
+import ImageIO
+import UniformTypeIdentifiers
 
 /// `Nebula --save-selftest`: drives the real EditorModel, the real WKWebView and
 /// the bundled editor against files in a temp folder, never the user's vault.
@@ -80,6 +82,144 @@ enum SaveSelfTest {
         }
         return (1...12).map { _ in (0..<14).map { _ in word() }.joined(separator: " ") + ".\n" }
             .joined(separator: "\n")
+    }
+
+    /// Two-colour test image: left half `left`, right half `right` (RGBA).
+    private static func twoTone(_ w: Int, _ h: Int, _ left: (UInt8, UInt8, UInt8), _ right: (UInt8, UInt8, UInt8)) -> CGImage {
+        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        for (x0, c) in [(0, left), (w / 2, right)] {
+            ctx.setFillColor(red: CGFloat(c.0) / 255, green: CGFloat(c.1) / 255, blue: CGFloat(c.2) / 255, alpha: 1)
+            ctx.fill(CGRect(x: x0, y: 0, width: w / 2, height: h))
+        }
+        return ctx.makeImage()!
+    }
+
+    /// RGB of pixel (x, y), top-left origin.
+    private static func pixel(_ img: CGImage, _ x: Int, _ y: Int) -> (Int, Int, Int) {
+        var px = [UInt8](repeating: 0, count: 4)
+        let ctx = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(img, in: CGRect(x: -x, y: y - img.height + 1, width: img.width, height: img.height))
+        return (Int(px[0]), Int(px[1]), Int(px[2]))
+    }
+
+    private static func writeImage(_ img: CGImage, _ url: URL, _ type: UTType, _ props: [CFString: Any] = [:]) {
+        let dest = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, img, props as CFDictionary)
+        CGImageDestinationFinalize(dest)
+    }
+
+    /// Crop / rotate overwrites a vault image: the original must be backed up
+    /// first, byte for byte, and pixels must land where the user saw them.
+    private static func imageEditChecks(_ root: URL) {
+        print("Image crop / rotate keeps the original")
+        let fm = FileManager.default
+        let assets = root.appendingPathComponent("Assets", isDirectory: true)
+        try? fm.createDirectory(at: assets, withIntermediateDirectories: true)
+        let red = (255, 0, 0), blue = (0, 0, 255)
+        func near(_ a: (Int, Int, Int), _ b: (Int, Int, Int)) -> Bool {
+            abs(a.0 - b.0) < 60 && abs(a.1 - b.1) < 60 && abs(a.2 - b.2) < 60
+        }
+
+        // Pixel directions.
+        let tone = twoTone(40, 20, (255, 0, 0), (0, 0, 255))
+        let cw = ImageEdit.transform(tone, .rotateRight)!
+        check(cw.width == 20 && cw.height == 40 && near(pixel(cw, 10, 2), red) && near(pixel(cw, 10, 37), blue),
+              "rotate right puts the left side on top")
+        let ccw = ImageEdit.transform(tone, .rotateLeft)!
+        check(near(pixel(ccw, 10, 2), blue) && near(pixel(ccw, 10, 37), red), "rotate left puts it at the bottom")
+        let fl = ImageEdit.transform(tone, .flipH)!
+        check(near(pixel(fl, 2, 10), blue) && near(pixel(fl, 37, 10), red), "flip swaps left and right")
+        let probe = CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.4)
+        let back = [ImageEdit.Op.rotateRight, .rotateLeft, .flipH, .flipH, .flipV, .flipV]
+            .reduce(probe) { ImageEdit.transform($0, $1) }
+        check(abs(back.minX - probe.minX) < 1e-9 && abs(back.minY - probe.minY) < 1e-9
+              && abs(back.width - probe.width) < 1e-9, "a drawn crop follows rotations")
+
+        // Save: backup first, same format, DPI kept.
+        let png = assets.appendingPathComponent("fig.png")
+        writeImage(tone, png, .png, [kCGImagePropertyDPIWidth: 144, kCGImagePropertyDPIHeight: 144])
+        let originalBytes = (try? Data(contentsOf: png)) ?? Data()
+        guard let loaded = try? ImageEdit.load(png),
+              let edited = ImageEdit.apply([.rotateRight], crop: CGRect(x: 0, y: 0, width: 1, height: 0.5), to: loaded.image)
+        else { check(false, "a PNG in the vault can be loaded and edited"); return }
+        let backup1 = try? ImageEdit.save(edited, over: png, like: loaded, vaultRoot: root)
+        check(backup1 != nil, "saving an edit succeeds")
+        check(backup1?.path.hasPrefix(root.appendingPathComponent(".notepro/image-backups").path) == true,
+              "the backup goes to the hidden .notepro/image-backups")
+        check(backup1.flatMap { try? Data(contentsOf: $0) } == originalBytes, "the backup is the original, byte for byte")
+        let reread = try? ImageEdit.load(png)
+        check(reread?.image.width == 20 && reread?.image.height == 20, "the file now has the cropped size")
+        check(reread.map { near(pixel($0.image, 10, 10), red) } == true, "and shows the part that was kept")
+        check(reread.map { ($0.type as String) == UTType.png.identifier } == true, "it is still a PNG")
+        check(reread?.dpi.map { Int($0.0) } == 144, "its DPI is kept (LaTeX sizes don't jump)")
+        let served = ImageSchemeHandler.resolve(ref: "fig.png", base: "", vault: root.path)
+        check(served?.resolvingSymlinksInPath().path == png.resolvingSymlinksInPath().path,
+              "the preview still finds the edited file, not a backup")
+        if served?.resolvingSymlinksInPath().path != png.resolvingSymlinksInPath().path {
+            print("        served: \(served?.path ?? "nil")")
+        }
+
+        // A second edit within the same second doesn't overwrite the first backup.
+        let now = Date()
+        let edited2 = ImageEdit.apply([.flipH], crop: CGRect(x: 0, y: 0, width: 1, height: 1), to: reread!.image)!
+        let secondOriginal = (try? Data(contentsOf: png)) ?? Data()
+        let b2 = try? ImageEdit.save(edited2, over: png, like: reread!, vaultRoot: root, now: now)
+        let b3 = try? ImageEdit.save(edited2, over: png, like: reread!, vaultRoot: root, now: now)
+        check(b2 != nil && b3 != nil && b2 != b3 && b2 != backup1, "every edit gets its own backup")
+        check(backup1.flatMap { try? Data(contentsOf: $0) } == originalBytes, "the first backup is untouched")
+        check(b2.flatMap { try? Data(contentsOf: $0) } == secondOriginal, "the second backup holds the second version")
+
+        // JPEG with an EXIF rotation: edit what the user sees, write it upright.
+        let jpg = assets.appendingPathComponent("photo.jpg")
+        writeImage(twoTone(64, 32, (255, 0, 0), (0, 0, 255)), jpg, .jpeg, [kCGImagePropertyOrientation: 6])
+        let photo = try? ImageEdit.load(jpg)
+        check(photo?.image.width == 32 && photo?.image.height == 64, "EXIF rotation is applied when loading")
+        check(photo.map { near(pixel($0.image, 16, 4), red) } == true, "the photo is upright as displayed")
+        if let photo { _ = try? ImageEdit.save(photo.image, over: jpg, like: photo, vaultRoot: root) }
+        let photo2 = try? ImageEdit.load(jpg)
+        check(photo2?.image.width == 32 && photo2.map { ($0.type as String) == UTType.jpeg.identifier } == true,
+              "a saved JPEG stays a JPEG and stays upright")
+
+        // Formats that can't round-trip are refused and left alone.
+        let gif = assets.appendingPathComponent("anim.gif")
+        writeImage(tone, gif, .gif)
+        let gifBytes = try? Data(contentsOf: gif)
+        var refused = false
+        do { _ = try ImageEdit.load(gif) } catch { refused = (error as? ImageEdit.Failure) == .unsupported("gif") }
+        check(refused && (try? Data(contentsOf: gif)) == gifBytes, "GIFs are refused and untouched")
+        // A %-encoded ref (`![](my%20image.png)`) names the file with the space,
+        // for the editor exactly as for the preview.
+        let spaced = assets.appendingPathComponent("my image.png")
+        writeImage(tone, spaced, .png)
+        let hit = ImageSchemeHandler.resolve(ref: ImageSchemeHandler.decoded("my%20image.png"),
+                                             base: assets.path, vault: root.path)
+        check(hit?.resolvingSymlinksInPath() == spaced.resolvingSymlinksInPath(),
+              "a %-encoded ref opens the file the preview shows")
+
+        // A multi-page TIFF would lose every page but the first: refused.
+        let tiff = assets.appendingPathComponent("pages.tiff")
+        if let d = CGImageDestinationCreateWithURL(tiff as CFURL, UTType.tiff.identifier as CFString, 2, nil) {
+            CGImageDestinationAddImage(d, tone, nil); CGImageDestinationAddImage(d, tone, nil)
+            CGImageDestinationFinalize(d)
+        }
+        let tiffBytes = try? Data(contentsOf: tiff)
+        var pagesRefused = false
+        do { _ = try ImageEdit.load(tiff) } catch { pagesRefused = (error as? ImageEdit.Failure) == .multiPage }
+        check(pagesRefused && tiffBytes != nil && (try? Data(contentsOf: tiff)) == tiffBytes,
+              "multi-page TIFFs are refused and untouched")
+        if let one = try? ImageEdit.load(png) {
+            var saveRefused = false
+            do { _ = try ImageEdit.save(one.image, over: tiff, like: one, vaultRoot: root) }
+            catch { saveRefused = (error as? ImageEdit.Failure) == .multiPage }
+            check(saveRefused && (try? Data(contentsOf: tiff)) == tiffBytes,
+                  "saving over a multi-page TIFF is refused too")
+        } else { check(false, "saving over a multi-page TIFF is refused too") }
+        check(!ImageEdit.isEditable(assets.appendingPathComponent("x.webp"))
+              && !ImageEdit.isEditable(assets.appendingPathComponent("x.svg")), "WebP and SVG are refused")
     }
 
     static func run() -> Never {
@@ -280,6 +420,8 @@ enum SaveSelfTest {
         let oneLong = String(repeating: "一段很長而且沒有換行的中文段落 with words, ", count: 30)
         check(SaveGuard.verdict(disk: oneLong, proposed: oneLong + "再多一句。", target: fresh, loaded: [:]) == .safe,
               "editing a single long paragraph is an edit")
+
+        imageEditChecks(root)
 
         print(failures == 0 ? "\nSave self-test passed." : "\nSave self-test FAILED: \(failures) check(s).")
         finish(failures == 0 ? 0 : 1)

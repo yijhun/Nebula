@@ -34,6 +34,7 @@ struct RootView: View {
         case library, searchReplace, todos
         case figures(String, String)   // citekey, title
         case database(DBTarget)
+        case imageEdit(URL)
         var id: String {
             switch self {
             case .palette: return "palette"
@@ -49,6 +50,7 @@ struct RootView: View {
             case .todos: return "todos"
             case .figures(let k, _): return "figures-\(k)"
             case .database(let t): return "db-\(t.id)"
+            case .imageEdit(let u): return "image-\(u.path)"
             }
         }
     }
@@ -197,6 +199,13 @@ struct RootView: View {
                 if url.pathExtension.lowercased() == "pdf" {
                     ReaderSession.shared.open(url)      // papers open as a reader tab
                     openWindow(id: "reader")
+                    // Hand the highlight back to the note. Otherwise the PDF
+                    // stays selected and clicking it again (e.g. after closing
+                    // the reader) "changes" nothing, so the reader never opens.
+                    // (Re-selecting the open note only re-activates its tab.)
+                    DispatchQueue.main.async {
+                        selection = tabs.active.currentURL.map { [$0] } ?? []
+                    }
                 } else if NSEvent.modifierFlags.contains(.option) {
                     tabs.openToSide(url)                // ⌥-click: the other pane
                 } else {
@@ -311,6 +320,10 @@ struct RootView: View {
             guard let key = note.userInfo?["citekey"] as? String, !key.isEmpty else { return }
             modal = .figures(key, note.userInfo?["title"] as? String ?? "")
         }
+        .onReceive(command(.noteproEditImage)) { note in
+            guard let url = note.userInfo?["url"] as? URL else { return }
+            modal = .imageEdit(url)
+        }
         .onReceive(command(.noteproInsertIntoNote)) { note in
             // Only the main window that owns a note takes this (the PDF reader
             // is a separate window and can't reach the editor directly).
@@ -416,6 +429,16 @@ struct RootView: View {
                 onClose: { modal = nil }
             )
             .environmentObject(vault)
+        case .imageEdit(let url):
+            ImageEditorView(
+                url: url, vaultRoot: vault.rootURL,
+                onSaved: { backup in
+                    NotificationCenter.default.post(name: .noteproImagesChanged, object: nil)
+                    tabs.active.statusText = LZ("已更新圖片") + " \(url.lastPathComponent)  ·  "
+                        + LZ("原圖備份：") + backup.lastPathComponent
+                },
+                onClose: { modal = nil }
+            )
         case .todos:
             TodoLibraryView(
                 onOpen: { url, line in selection = [url]; tabs.open(url)

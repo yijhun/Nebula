@@ -240,6 +240,7 @@ struct NoteproApp: App {
                     .keyboardShortcut("k", modifiers: [.command, .option, .shift])
                     .disabled(focusedEditor == nil)
                 Button(LZ("開此引用的 PDF")) { focusedEditor?.openCitePDFAtCursor() }
+                    .keyboardShortcut("k", modifiers: [.command, .control])
                     .disabled(focusedEditor == nil)
                 Divider()
                 Menu(LZ("圖表 Chart")) {

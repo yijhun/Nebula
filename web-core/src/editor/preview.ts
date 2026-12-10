@@ -57,7 +57,23 @@ const IMAGE_EXT = /\.(png|jpe?g|gif|svg|webp|bmp|tiff?)$/i;
  * the native scheme handler serves. Leaves http/data/npimg URLs untouched. */
 export function imgSrc(ref: string): string {
   if (/^(https?:|data:|npimg:)/i.test(ref)) return ref;
-  return `npimg://load?ref=${encodeURIComponent(ref)}&base=${encodeURIComponent(noteDir)}&vault=${encodeURIComponent(vaultDir)}`;
+  const v = imgVersion ? `&v=${imgVersion}` : "";
+  return `npimg://load?ref=${encodeURIComponent(ref)}&base=${encodeURIComponent(noteDir)}&vault=${encodeURIComponent(vaultDir)}${v}`;
+}
+
+/** Bumped when an image file is rewritten (crop/rotate), so every npimg://
+ * URL changes and the preview + Live Preview re-fetch instead of reusing the
+ * old bytes. */
+let imgVersion = 0;
+export function bumpImageVersion(): void { imgVersion += 1; }
+
+/** The vault ref behind a rendered image's src (`npimg://load?ref=…`), or null
+ * for web/data images that aren't files in the vault. */
+export function refFromImgSrc(src: string): string | null {
+  if (!/^npimg:/i.test(src)) return null;
+  const q = src.indexOf("?");
+  if (q < 0) return null;
+  return new URLSearchParams(src.slice(q + 1)).get("ref");
 }
 
 /** `![[image.png]]` / `![[image.png|300]]` Obsidian embeds → image nodes
