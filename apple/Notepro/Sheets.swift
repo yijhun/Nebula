@@ -409,7 +409,7 @@ struct LiteratureSearchView: View {
                 results = items.map { it in
                     Paper(title: it.title, authors: it.authors.isEmpty ? [] : [it.authors],
                           year: it.year, abstract: "", identifier: it.citekey,
-                          doi: "", url: "", source: "Zotero")
+                          doi: "", url: "", source: "Nebula")
                 }
                 if results.isEmpty { status = LZ("論文庫沒有符合的論文") }
             }
@@ -426,7 +426,7 @@ struct LiteratureSearchView: View {
 
     private func importPaper(_ p: Paper) {
         guard vault.rootURL != nil else { status = "請先開啟資料夾"; return }
-        if p.source == "Zotero" { importZotero(p); return }
+        if p.source == "Nebula" { importFromLibrary(p); return }
         if p.source == "ADS" {
             LiteratureSearch.adsBibtex(p.identifier) { bib in
                 finish(p, bibtex: bib ?? LiteratureSearch.arxivBibtex(p, key: LiteratureSearch.citekey(for: p)))
@@ -436,9 +436,9 @@ struct LiteratureSearchView: View {
         }
     }
 
-    /// Import from the Zotero library: pull the full record + BibTeX, build a
+    /// Import from the Nebula library: pull the full record + BibTeX, build a
     /// fully-filled literature note (citekey is authoritative), and cite it.
-    private func importZotero(_ p: Paper) {
+    private func importFromLibrary(_ p: Paper) {
         let key = p.identifier
         // Already have a note for this citekey → just open it.
         if let existing = index.entries.first(where: {
@@ -453,12 +453,12 @@ struct LiteratureSearchView: View {
                                            authors: p.authors.first ?? "", year: p.year)
             LibraryService.exportBib([key]) { bib in
                 busy = false
-                finishZotero(m, bibtex: bib)
+                finishLibrary(m, bibtex: bib)
             }
         }
     }
 
-    private func finishZotero(_ m: ZoteroMeta, bibtex: String) {
+    private func finishLibrary(_ m: ZoteroMeta, bibtex: String) {
         guard let root = vault.rootURL else { return }
         let key = m.citekey
         // 1. Append to references.bib (dedup by key) so offline LaTeX compile works.
@@ -474,11 +474,11 @@ struct LiteratureSearchView: View {
         let note = NoteTemplates.literature(
             title: m.title, authors: m.authors, year: m.year, cite: key,
             doi: m.doi, url: m.url, journal: m.journal, volume: m.volume,
-            pages: m.pages, source: "Zotero", abstract: m.abstract)
+            pages: m.pages, source: "Nebula", abstract: m.abstract)
         let url = vault.newFile(baseName: note.title, ext: "md", content: note.body)
         // 3. Cite it in the active editor.
         editor.insertCitation(key)
-        status = "已從 Zotero 匯入 [@\(key)]"
+        status = String(format: LZ("已從論文庫匯入 [@%@]"), key)
         if let url { onOpen(url) }
     }
 

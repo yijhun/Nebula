@@ -2,11 +2,11 @@ import Foundation
 
 /// Fills a literature note's bibliographic details from the paper library, **without
 /// overwriting anything already written** — empty frontmatter fields and an
-/// empty `## 摘要` only. Idempotent: safe to run again after Zotero gains more
+/// empty `## 摘要` only. Idempotent: safe to run again after the library gains more
 /// data. The note is snapshotted before every write so 版本歷史 can restore it.
 enum LiteratureFill {
 
-    /// Resolve the note's Zotero record (by `cite`, then DOI / arXiv id / title),
+    /// Resolve the note's library record (by `cite`, then DOI / arXiv id / title),
     /// fill the blanks, and write it back. `completion` runs on the main thread
     /// with a human status message and the URL if the file actually changed.
     static func backfill(url: URL, props: [String: String], title: String,
@@ -17,7 +17,7 @@ enum LiteratureFill {
         let arxiv = props["arxiv"] ?? ""
         let noteTitle = props["title"].flatMap { $0.isEmpty ? nil : $0 } ?? title
 
-        // Try the existing citekey first; if it isn't in Zotero (e.g. an
+        // Try the existing citekey first; if the library lacks it (e.g. an
         // app-generated arXiv key), fall back to matching by DOI / arXiv / title.
         func writeBack(_ m: ZoteroMeta) {
             guard let original = try? String(contentsOf: url, encoding: .utf8) else {
@@ -64,7 +64,7 @@ enum LiteratureFill {
         }) else { return nil }
 
         // Only non-empty values can fill blanks. `cite` comes from the record's
-        // (authoritative) citekey; `source` defaults to Zotero when unset.
+        // (authoritative) citekey.
         let fields: [(String, String)] = [
             ("title", clean(m.title)), ("authors", clean(m.authors)), ("year", clean(m.year)),
             ("journal", clean(m.journal)), ("volume", clean(m.volume)), ("pages", clean(m.pages)),

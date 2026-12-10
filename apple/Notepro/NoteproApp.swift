@@ -67,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// `Nebula --mcp` runs the Zotero/ADS tool server for the chat panel's AI
+/// `Nebula --mcp` runs the library/ADS tool server for the chat panel's AI
 /// (see NebulaMCP) instead of the app; anything else launches the app.
 @main
 enum NebulaMain {
@@ -236,7 +236,7 @@ struct NoteproApp: App {
                 Button(LZ("插入引用")) { focusedEditor?.triggerCite() }
                     .keyboardShortcut("k", modifiers: [.command, .shift])
                     .disabled(focusedEditor == nil)
-                Button(LZ("在論文庫打開此引用")) { focusedEditor?.openCiteAtCursorInZotero() }
+                Button(LZ("在論文庫打開此引用")) { focusedEditor?.openCiteAtCursor() }
                     .keyboardShortcut("k", modifiers: [.command, .option, .shift])
                     .disabled(focusedEditor == nil)
                 Button(LZ("開此引用的 PDF")) { focusedEditor?.openCitePDFAtCursor() }

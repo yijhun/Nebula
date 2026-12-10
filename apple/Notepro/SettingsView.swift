@@ -59,7 +59,7 @@ struct SettingsView: View {
     @AppStorage("vimMode") private var vimMode = false
     @AppStorage("defaultTemplate") private var defaultTemplate = "apj"
     @AppStorage("aiModel") private var aiModel = "qwen3:8b"
-    @AppStorage("zoteroEnabled") private var zoteroEnabled = true
+    @AppStorage("zoteroEnabled") private var zoteroEnabled = false
     // Configurable (pushed to the web core)
     @AppStorage("fontSize") private var fontSize = 14.0
     @AppStorage("lineHeight") private var lineHeight = 1.6
@@ -281,7 +281,7 @@ struct SettingsView: View {
 
             Form {
                 Toggle(LZ("論文庫沒有的引用改問 Zotero"), isOn: $zoteroEnabled)
-                Text(LZ("引用、.bib 和文獻筆記現在都從 Nebula 論文庫來。開著這個選項時，論文庫找不到的 citekey 會再問 Zotero（需 Zotero 開著，或填下面的 Web API）。不再用 Zotero 後可以關掉。"))
+                Text(LZ("引用、.bib、文獻筆記和打開論文都用 Nebula 論文庫。預設關閉：論文庫找不到的 citekey 只會顯示「論文庫沒有」，不會打開 Zotero。打開這個選項才會再問 Zotero（需 Zotero 開著，或填下面的 Web API）。"))
                     .font(.caption).foregroundStyle(.secondary)
                 Divider()
                 Text("Zotero Web API（離線後備）").font(.caption).bold()
