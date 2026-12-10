@@ -610,6 +610,66 @@ caption, `[@key]`, page link). Added 2026-12-01:
   page with that figure's label and caption ready; without one, the user
   types a label. User regions keep their colours in dark mode.
 
+### 7.5 Overlay and background removal
+
+Figures from different papers (or the user's own images) stacked as layers,
+with their backgrounds removed and lined up, then exported for Keynote.
+Built 2026-12-07 (`Reader/FigureMatte.swift`, `Reader/FigureOverlay.swift`,
+`Reader/FigureOverlayView.swift`).
+
+- **Entry points.** The gallery's menu: "Copy transparent PNG" (white
+  removed, in one step) and "Overlay / Remove background…". The compare
+  board's "Overlay" sends every board figure. View ▸ Overlay. PNG, JPEG,
+  TIFF or PDF files can be dropped on the canvas; they are copied into
+  Application Support, so the layer survives the original moving.
+- **Rendering.** A figure is drawn from its PDF region into a clear bitmap.
+  What the PDF leaves unpainted stays transparent, so many vector figures
+  need no matte at all. A region ("crop to region", e.g. one panel) is cut
+  in PDF space, so it keeps full resolution.
+- **Background removal**, per layer:
+  - *White*: colour-to-alpha against white. Background pixels go; a ring
+    of two or more pixels around them gets alpha from the distance to the
+    key colour, with the key un-mixed from the colour. Anti-aliased lines
+    therefore keep no light halo on a dark slide.
+  - By default every white region that touches the edge or is larger than
+    0.2 % of the picture goes, so the white inside a plot's frame goes too.
+    Small white islands (saturated peaks in a map, white lettering) stay;
+    a toggle removes them as well. "Only white connected to the edges" is
+    the other option.
+  - *Colour*: an eyedropper picks the key colour (e.g. a black sky). It
+    floods from the clicked points by default, so the same colour inside a
+    source stays. Shift-click adds points.
+  - *Subject*: Vision's foreground mask, for photos and sketches. Plots
+    usually have no subject; the panel says so.
+  - Tolerance: 0–60 %.
+- **Layers.** Opacity, blend mode (multiply, screen, darken, lighten, and
+  difference for checking alignment), visibility, order, duplicate.
+  Transform: x and y scale apart, rotation, position. Drag to move; drag a
+  corner to scale (Shift: one side only); arrow keys nudge.
+- **Two-point alignment.** A sheet shows the layer to move and the
+  reference side by side, each with a 4× loupe. The user clicks two
+  matching points on each (axis ticks, stars).
+  - *Axes* mode solves x and y scale apart with no rotation. It is for
+    plots and maps whose axes are upright. When the two points share an x
+    or a y, that axis takes the other's scale.
+  - *Uniform* mode solves scale and rotation.
+- **Export.**
+  - Copy, drag out, or save the composite as a transparent PNG (long side
+    1600–6000 px, default 3000) or as a PDF.
+  - Each layer can also be copied alone as a transparent PNG.
+  - Layers are re-rendered from the PDF at export resolution. The screen,
+    PNG and PDF all draw through `OverlayRender.draw`.
+- **Kept between launches.** The layers are kept in user defaults, so the
+  dev build keeps its own.
+- **Tests.**
+  - `--library-selftest` runs the matte, alignment and export checks on
+    pictures drawn in code.
+  - `--overlay-snapshot <dir> [--figures <paper folder>]` saves the window
+    and the exports. With `--figures` it uses two figures of a paper from
+    `NEBULA_LIBRARY`.
+- **Not yet.** "Overlay" from the reader's figure card and the pinned
+  figure window.
+
 ## 8. Claude in the reader
 
 ### 8.1 Architecture

@@ -88,6 +88,7 @@ enum NebulaMain {
         if CommandLine.arguments.contains("--reader-image-check") { PageImageRegions.checkCLI() }
         if CommandLine.arguments.contains("--library-figures") { LibraryFigures.runCLI() }
         if CommandLine.arguments.contains("--reader-cite-check") { CiteCheck.runCLI() }
+        if CommandLine.arguments.contains("--overlay-snapshot") { MainActor.assumeIsolated { FigureOverlaySelfTest.snapshotCLI() } }
         if CommandLine.arguments.contains("--open-library") { MainActor.assumeIsolated { AppWindows.pendingRoute = .library } }
         NoteproApp.main()
     }
@@ -342,6 +343,7 @@ struct NoteproApp: App {
                     openWindow(id: "figures")
                 }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
+                Button(LZ("疊圖 Overlay")) { openWindow(id: "overlay") }
                 Button(LZ("關係圖譜 Graph")) {
                     NotificationCenter.default.post(name: .noteproOpenGraph, object: nil)
                 }
@@ -359,6 +361,12 @@ struct NoteproApp: App {
         Window(LZ("圖庫 Figures"), id: "figures") {
             FigureGalleryView()
                 .environmentObject(vault)
+        }
+        .windowManagerRole(.principal)
+
+        // Figures stacked, backgrounds removed, lined up (PAPER-LIBRARY.md §7.5).
+        Window(LZ("疊圖 Overlay"), id: "overlay") {
+            FigureOverlayView()
         }
         .windowManagerRole(.principal)
 
