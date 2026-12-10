@@ -297,7 +297,7 @@ final class EditorModel: ObservableObject, Identifiable {
     /// Save raw image bytes into the vault's attachment folder (unique name)
     /// and insert the `![[…]]` embed at the cursor. Shared by DOM file drops
     /// and native data drags (Keynote objects, browser images…).
-    func saveImageBytes(_ bytes: Data, name: String) {
+    func saveImageBytes(_ bytes: Data, name: String, caption: String? = nil) {
         guard let root = vaultRoot else { statusText = "圖片拖入失敗（請先開啟資料夾）"; return }
         let fm = FileManager.default
         let dir = attachmentDir(vaultRoot: root)
@@ -311,7 +311,7 @@ final class EditorModel: ObservableObject, Identifiable {
         do {
             try bytes.write(to: dest)
             pushBasePaths()   // ensure the preview knows the vault path before rendering
-            insertText("![[\(dest.lastPathComponent)]]\n")
+            insertText("![[\(dest.lastPathComponent)]]\n" + (caption.map { "\($0)\n" } ?? ""))
             statusText = "已插入圖片 \(dest.lastPathComponent)"
         } catch {
             statusText = "圖片寫入失敗: \(error.localizedDescription)"

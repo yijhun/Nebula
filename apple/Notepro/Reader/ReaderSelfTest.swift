@@ -148,12 +148,46 @@ enum ReaderSelfTest {
                 check(!gone.contains { $0.id == inkID } && gone.count == withInk.count - 1, "deleting it from the list removes it")
             }
 
+            print("Dragging a figure into a note")
+            do {
+                let box = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 80))
+                let pdfURL = FileManager.default.temporaryDirectory.appendingPathComponent("np-selftest-figure.pdf")
+                try? box.dataWithPDF(inside: box.bounds).write(to: pdfURL)
+                let pb = NSPasteboard(name: NSPasteboard.Name("np-selftest-\(UUID().uuidString)"))
+                pb.clearContents()
+                pb.writeObjects([pdfURL as NSURL])
+                pb.setData(try? JSONEncoder().encode(FigureDrag.Info(citekey: "quillDust2019", label: "Figure 3", page: 4)), forType: FigureDrag.type)
+                let note = FigureDrag.forNote(pb)
+                check(note?.name == "quillDust2019-Figure3.png" && note?.caption == "*Figure 3 from [@quillDust2019], p. 5*"
+                      && (note.flatMap { NSBitmapImageRep(data: $0.png) }?.pixelsWide ?? 0) == 360,
+                      "a reader figure dropped on a note becomes a 3× PNG named after the paper, with its source line (got \(note.map { "\($0.name) \($0.caption)" } ?? "nothing"))")
+                pb.releaseGlobally()
+            }
+
             print("Hover cards: citations and figure references")
             let line = "as shown by Quill et al. (2019) and Roe & Doe 2021a, the disk (Fig. 3b; see also Table 2)"
-            check(HoverText.target(word: "Quill", line: line) == .citation(surname: "Quill", year: "2019"),
+            check(HoverText.target(word: "Quill", line: line) == .citation(surname: "Quill", year: "2019", hint: .from(etAl: true, coauthor: nil)),
                   "a surname in \"Quill et al. (2019)\" is a citation")
-            check(HoverText.target(word: "2021a,", line: line) == .citation(surname: "Roe", year: "2021"),
+            check(HoverText.target(word: "2021a,", line: line) == .citation(surname: "Roe", year: "2021", hint: .from(etAl: false, coauthor: "Doe")),
                   "the year of \"Roe & Doe 2021a\" finds its first author")
+            // The citation actually pointed at, not the first on the line with that year.
+            let two = "(Quill 2010; Roe et al. 2010) and Doe 2008, 2012 or Lee et al. 2011a, b, 2013. In 2010 we"
+            func at(_ s: String, _ nth: Int) -> Int {
+                var r = NSRange(location: 0, length: 0)
+                for _ in 0...nth { r = (two as NSString).range(of: s, range: NSRange(location: r.location + r.length, length: (two as NSString).length - r.location - r.length)) }
+                return r.location + 1
+            }
+            check(HoverText.hit(in: two, at: at("2010", 1))?.target == .citation(surname: "Roe", year: "2010", hint: .from(etAl: true, coauthor: nil))
+                  && HoverText.hit(in: two, at: at("2010", 0))?.target == .citation(surname: "Quill", year: "2010", hint: .from(etAl: false, coauthor: nil)),
+                  "of two citations with the same year on a line, the one pointed at")
+            check(HoverText.hit(in: two, at: at("2012", 0))?.target == .citation(surname: "Doe", year: "2012", hint: .from(etAl: false, coauthor: nil))
+                  && HoverText.hit(in: two, at: at("2013", 0))?.target == .citation(surname: "Lee", year: "2013", hint: .from(etAl: true, coauthor: nil)),
+                  "a bare year after a citation (\"Doe 2008, 2012\", \"Lee et al. 2011a, b, 2013\") is that author's")
+            check(HoverText.hit(in: two, at: at("2010", 2)) == nil, "\"In 2010\" is not a citation")
+            check(HoverText.target(word: "May", line: "observed in May 2010 with") == nil
+                  && HoverText.target(word: "May", line: "as in May et al. (2010)") == .citation(surname: "May", year: "2010", hint: .from(etAl: true, coauthor: nil))
+                  && HoverText.target(word: "March", line: "see March & Smith 2010") == .citation(surname: "March", year: "2010", hint: .from(etAl: false, coauthor: "Smith")),
+                  "a month alone before a year is a date; \"May et al.\" and \"March & Smith\" are authors")
             check(HoverText.target(word: "3b;", line: line) == .figure(label: "Figure 3")
                   && HoverText.target(word: "Table", line: line) == .figure(label: "Table 2"),
                   "\"Fig. 3b\" and \"Table 2\" are figure references")
@@ -168,6 +202,10 @@ enum ReaderSelfTest {
                                        pub: "ApJ", abstract: "", doi: nil)]
             check(PaperReferences.match("Quill", "2019", in: refs).map(\.bibcode) == ["2019ApJ...900....1Q", "2019A&A...600..10Q"],
                   "matching ignores accents and needs the year")
+            check(PaperReferences.match("Quill", "2019", hint: .from(etAl: false, coauthor: "Roe"), in: refs).map(\.bibcode) == ["2019ApJ...900....1Q"]
+                  && PaperReferences.match("Quill", "2019", hint: .from(etAl: false, coauthor: nil), in: refs).map(\.bibcode) == ["2019A&A...600..10Q"]
+                  && PaperReferences.match("Quill", "2019", hint: .from(etAl: true, coauthor: nil), in: refs).count == 2,
+                  "\"Quill & Roe\" and \"Quill\" alone pick their reference; \"et al.\" with no 3-author match keeps both")
             var asked = 0
             let fetched = PaperReferences.load(folder: folder, store: store, fetch: { q, _, _ in
                 asked += 1

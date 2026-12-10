@@ -11,6 +11,7 @@ struct ReaderWindowView: View {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject private var session = ReaderSession.shared
     @StateObject private var ctrl: ReaderController
+    @AppStorage("readerOpenListPinned") private var openListPinned = false
 
     init(controller: ReaderController? = nil) {
         _ctrl = StateObject(wrappedValue: controller ?? ReaderController())
@@ -22,6 +23,12 @@ struct ReaderWindowView: View {
             Divider()
             if !session.showLibrary {
                 ReaderToolbar(ctrl: ctrl)
+                Divider()
+            }
+            HStack(spacing: 0) {
+            if openListPinned {
+                OpenPapersList(session: session, ctrl: ctrl, docked: true)
+                    .frame(width: 230)
                 Divider()
             }
             ZStack {
@@ -37,6 +44,7 @@ struct ReaderWindowView: View {
                 if session.showLibrary {
                     LibraryView(index: session.library, session: session, ctrl: ctrl)
                 }
+            }
             }
         }
         .frame(minWidth: 760, minHeight: 560)
@@ -80,12 +88,29 @@ struct ReaderWindowView: View {
 struct ReaderTabBar: View {
     @ObservedObject var session: ReaderSession
     @ObservedObject var ctrl: ReaderController
+    @AppStorage("readerOpenListPinned") private var listPinned = false
+    @State private var showList = false
 
     var body: some View {
         HStack(spacing: 2) {
             libraryTab
             Divider().frame(height: 16).padding(.horizontal, 2)
             ScrollView(.horizontal, showsIndicators: false) { tabs }
+            Spacer(minLength: 0)
+            // Outside the scrolling tabs, so it stays in reach however many
+            // papers are open.
+            Button {
+                if listPinned { listPinned = false } else { showList.toggle() }
+            } label: {
+                Label("\(session.tabs.count)", systemImage: listPinned ? "sidebar.left" : "list.bullet")
+                    .labelStyle(.titleAndIcon).font(.caption).monospacedDigit()
+            }
+            .buttonStyle(.borderless)
+            .padding(.horizontal, 8)
+            .help(listPinned ? LZ("收起開啟的論文側欄") : LZ("開啟的論文：列表與篩選（可釘在左邊）"))
+            .popover(isPresented: $showList, arrowEdge: .bottom) {
+                OpenPapersList(session: session, ctrl: ctrl, docked: false) { showList = false }
+            }
         }
         .padding(.leading, 6)
     }

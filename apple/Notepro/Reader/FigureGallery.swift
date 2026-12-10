@@ -597,12 +597,13 @@ struct FigureGalleryView: View {
         Button(LZ("這不是圖（刪除）"), role: .destructive) { gallery.delete(g) }
     }
 
-    /// Dragging a figure out gives Keynote (or Finder) its one-page PDF.
+    /// Dragging a figure out gives Keynote (or Finder) its one-page PDF,
+    /// and a note the image with its source (FigureDrag).
     private func dragProvider(_ g: GalleryFigure) -> NSItemProvider {
         guard let data = FigureGallery.pdfData(g), let file = FigureClipboard.tempFile(data, name: FigureGallery.fileName(g)) else {
             return NSItemProvider()
         }
-        return NSItemProvider(contentsOf: file) ?? NSItemProvider()
+        return FigureDrag.provider(file: file, .init(citekey: g.citekey, label: g.fig.label, page: g.fig.page))
     }
 
     // MARK: right: detail and compare board

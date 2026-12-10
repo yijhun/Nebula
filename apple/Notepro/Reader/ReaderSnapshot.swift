@@ -134,6 +134,10 @@ enum ReaderSnapshot {
 
         session.selectNext(-1)
         shot("6-switched-tab")
+        UserDefaults.standard.set(true, forKey: "readerOpenListPinned")
+        shot("6a-open-list-pinned")
+        UserDefaults.standard.removeObject(forKey: "readerOpenListPinned")
+        pump(0.3)
         print("tab labels: \(session.tabs.map { session.label($0) }); active title \(session.active.map { session.label($0) } ?? "") / \(session.active.flatMap { session.paperTitle($0) } ?? "")")
 
         // To the library tab and back: the paper keeps its page and the

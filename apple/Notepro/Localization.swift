@@ -219,6 +219,9 @@ let EN: [String: String] = [
     "複製 PDF 失敗": "Couldn't copy the PDF",
     // Reader
     "論文 Papers": "Papers", "打開論文… Open Paper": "Open Paper…", "沒有開啟的論文": "No paper open",
+    "開啟的論文": "Open Papers", "取消釘住側欄": "Unpin the sidebar", "釘在視窗左邊": "Pin to the left of the window",
+    "篩選：作者、年份、標題": "Filter: authors, year, title", "還沒有開啟的論文": "No papers open yet",
+    "收起開啟的論文側欄": "Hide the open papers sidebar", "開啟的論文：列表與篩選（可釘在左邊）": "Open papers: list and filter (can be pinned on the left)",
     "打開論文…": "Open Paper…", "關閉分頁": "Close tab", "休眠中：點了才載入": "Suspended: loads when selected",
     "打開論文（⌘T）": "Open a paper (⌘T)", "側欄": "Sidebar",
     "標記選取的文字（⌘E）": "Highlight the selection (⌘E)", "標記顏色": "Highlight colour",

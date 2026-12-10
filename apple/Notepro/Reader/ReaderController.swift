@@ -374,13 +374,17 @@ final class ReaderController: ObservableObject {
     func closeHoverCard() { popover?.close() }
     private var popoverTarget: HoverTarget?
     private var popoverAnchor: CGPoint = .zero
+    /// The open card came from a click: resting the mouse elsewhere leaves it.
+    private var popoverFromClick = false
 
     /// A click on a citation or figure reference: its card, now.
     func click(page: PDFPage, point: CGPoint, viewPoint: CGPoint, in view: PDFView) -> Bool {
-        guard let target = hoverTarget(page: page, point: point) ?? figureAt(page: page, point: point) else { return false }
+        let hit = hoverHit(page: page, point: point)
+        guard let target = hit?.target ?? figureAt(page: page, point: point) else { return false }
         popover?.close()
         popoverTarget = nil
-        show(target, viewPoint: viewPoint, in: view)
+        show(target, viewPoint: viewPoint, anchor: hit?.rect.map { view.convert($0, from: page) }, in: view)
+        popoverFromClick = true
         return true
     }
 
@@ -407,48 +411,53 @@ final class ReaderController: ObservableObject {
     func hover(page: PDFPage, point: CGPoint, viewPoint: CGPoint, in view: PDFView) {
         guard UserDefaults.standard.object(forKey: "readerHoverCards") as? Bool ?? true else { HoverLog.write("hover cards are off"); return }
         let word = page.selectionForWord(at: point)?.string ?? ""
-        let found = hoverTarget(page: page, point: point)
-        HoverLog.write("rest at page \(page.document.map { $0.index(for: page) + 1 } ?? 0) word \"\(word)\" line \"\((page.selectionForLine(at: point)?.string ?? "").prefix(80))\" → \(found.map { "\($0)" } ?? "nothing")")
-        guard let target = found else {
-            if let p = popover, p.isShown, hypot(viewPoint.x - popoverAnchor.x, viewPoint.y - popoverAnchor.y) > 80 { p.close() }
+        let found = hoverHit(page: page, point: point)
+        HoverLog.write("rest at page \(page.document.map { $0.index(for: page) + 1 } ?? 0) word \"\(word)\" line \"\((page.selectionForLine(at: point)?.string ?? "").prefix(80))\" → \(found.map { "\($0.target)" } ?? "nothing")")
+        // An open card stays put while the mouse travels to it, even over
+        // other citations: a click opens another one. One shown by resting
+        // closes when the mouse rests well away from it on plain text.
+        if let p = popover, p.isShown {
+            if !popoverFromClick, found == nil, hypot(viewPoint.x - popoverAnchor.x, viewPoint.y - popoverAnchor.y) > 80 { p.close() }
             return
         }
-        if popover?.isShown == true, target == popoverTarget { return }
-        show(target, viewPoint: viewPoint, in: view)
+        guard let hit = found else { return }
+        show(hit.target, viewPoint: viewPoint, anchor: hit.rect.map { view.convert($0, from: page) }, in: view)
     }
 
-    private func show(_ target: HoverTarget, viewPoint: CGPoint, in view: PDFView) {
+    /// The card's arrow points at `anchor` (the citation's words, view
+    /// coordinates) when known, else at the mouse.
+    private func show(_ target: HoverTarget, viewPoint: CGPoint, anchor: CGRect? = nil, in view: PDFView) {
         popover?.close()
         let model = HoverModel()
         let pop = NSPopover()
         pop.behavior = .semitransient
         pop.contentViewController = NSHostingController(rootView: HoverCard(model: model))
         model.onClose = { [weak pop] in pop?.close() }
-        popover = pop; popoverTarget = target; popoverAnchor = viewPoint
+        popover = pop; popoverTarget = target; popoverAnchor = viewPoint; popoverFromClick = false
         fill(model, target)
-        pop.show(relativeTo: CGRect(x: viewPoint.x - 4, y: viewPoint.y - 4, width: 8, height: 8), of: view, preferredEdge: .maxY)
+        let at = anchor.flatMap { $0.width > 1 && $0.height > 1 && $0.width < 600 ? $0 : nil }
+            ?? CGRect(x: viewPoint.x - 4, y: viewPoint.y - 4, width: 8, height: 8)
+        pop.show(relativeTo: at, of: view, preferredEdge: .maxY)
         HoverLog.write("card shown \(pop.isShown) in window \(view.window?.title ?? "none") visible \(view.window?.isVisible ?? false) key \(view.window?.isKeyWindow ?? false)")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak pop] in HoverLog.write("a second later: card shown \(pop?.isShown ?? false)") }
     }
 
-    /// A citation or figure reference at this point: from an internal link
-    /// (its text, or the reference-list entry it points to), else from the
-    /// word and line under the mouse.
-    func hoverTarget(page: PDFPage, point: CGPoint) -> HoverTarget? {
+    func hoverTarget(page: PDFPage, point: CGPoint) -> HoverTarget? { hoverHit(page: page, point: point)?.target }
+
+    /// The citation or figure reference at this point (HoverLocate); else,
+    /// on an internal link, the reference-list entry it points to ("[12]"
+    /// styles).
+    func hoverHit(page: PDFPage, point: CGPoint) -> HoverHit? {
+        if let h = HoverLocate.hit(page: page, point: point) { return h }
         if let link = page.annotation(at: point), link.type?.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "Link" {
-            let text = page.selection(for: link.bounds.insetBy(dx: -1, dy: -1))?.string ?? ""
-            if let t = HoverText.target(word: text.components(separatedBy: .whitespaces).last ?? text, line: text) { return t }
             let dest = link.destination ?? (link.action as? PDFActionGoTo)?.destination
             if let d = dest, let dp = d.page {
                 let w = dp.bounds(for: .cropBox).width
                 let r = CGRect(x: 0, y: d.point.y - 36, width: w, height: 40)
-                if let entry = dp.selection(for: r)?.string, let t = HoverText.reference(entry) { return t }
+                if let entry = dp.selection(for: r)?.string, let t = HoverText.reference(entry) { return HoverHit(target: t, rect: link.bounds) }
             }
         }
-        guard let word = page.selectionForWord(at: point)?.string, !word.isEmpty else { return nil }
-        var line = page.selectionForLine(at: point)?.string ?? word
-        if let next = page.selectionForLine(at: CGPoint(x: point.x, y: point.y - 11))?.string, next != line { line += " " + next }
-        return HoverText.target(word: word, line: line)
+        return nil
     }
 
     func fill(_ model: HoverModel, _ target: HoverTarget) {
@@ -469,7 +478,7 @@ final class ReaderController: ObservableObject {
                 let img = await MainActor.run { FigurePins.image(folder: folder, figure: f, maxSide: 640) }
                 await MainActor.run { model.state = .figure(folder: folder, figure: f, cite: cite, image: img) }
             }
-        case .citation(let surname, let year):
+        case .citation(let surname, let year, let hint):
             model.state = .loading(String(format: LZ("在 ADS 參考文獻裡找 %@ %@…"), surname, year))
             Task.detached(priority: .userInitiated) {
                 let refs = PaperReferences.load(folder: folder, store: store)
@@ -477,7 +486,7 @@ final class ReaderController: ObservableObject {
                     guard let refs else {
                         model.state = .noReferences(LZ("拿不到這篇的 ADS 參考文獻（沒有 bibcode 或沒有 ADS token）")); return
                     }
-                    model.state = .citation(surname: surname, year: year, matches: PaperReferences.match(surname, year, in: refs))
+                    model.state = .citation(surname: surname, year: year, matches: PaperReferences.match(surname, year, hint: hint, in: refs))
                 }
             }
         }
@@ -784,12 +793,7 @@ final class ReaderPDFView: CapturePDFView {
         hoverArea = a
     }
 
-    /// A pinch zooms and leaves "fit to window", so the zoom stays when
-    /// the window or sidebar changes size.
-    override func magnify(with event: NSEvent) {
-        if autoScales { autoScales = false }
-        super.magnify(with: event)
-    }
+    // Pinch zoom leaving "fit to window": CapturePDFView.
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
