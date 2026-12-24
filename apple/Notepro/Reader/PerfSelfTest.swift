@@ -154,9 +154,10 @@ enum PerfSelfTest {
                 check(growth < maxGrowthMB, String(format: "%d tabs cost at most %.0f MB more than 5 (got %+.0f MB)", urls.count, maxGrowthMB, growth))
             }
             // Checked everywhere: go round the same tabs again and again, each
-            // time reopening every document. A cache levels off; a leak grows
-            // by the same amount every round (a kept page costs ~4 MB or more,
-            // so 30 tabs would add over 100 MB a round).
+            // time reopening every document (90 in the last three rounds). It
+            // catches anything kept at about 0.7 MB or more per opening. A
+            // leaked document alone is smaller (about 20 MB a round when tried)
+            // and does not trip it: the freed-documents check above finds that.
             var rounds = [footprintMB()]
             for _ in 0..<levelRounds {
                 for t in session.tabs { show(t.id) }
