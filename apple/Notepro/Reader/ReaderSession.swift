@@ -130,6 +130,8 @@ final class ReaderSession: ObservableObject {
 
     var active: ReaderTab? { tabs.first { $0.id == activeID } }
     func isLive(_ id: UUID) -> Bool { docs[id] != nil }
+    /// Open documents (at most `liveDocuments`); the rest of the tabs are suspended.
+    var liveCount: Int { docs.count }
 
     // MARK: open / close
 

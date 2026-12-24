@@ -40,7 +40,7 @@ struct FigureOverlayView: View {
                 .padding(.horizontal, 10).padding(.vertical, 6)
             }
             .frame(minWidth: 520)
-            sidebar.frame(minWidth: 300, idealWidth: 340, maxWidth: 440)
+            sidebar.sidePane("overlaySidebar", min: 300, ideal: 340, max: 600)
         }
         .frame(minWidth: 940, minHeight: 620)
         .sheet(item: Binding(get: { aligning.map(AlignID.init) }, set: { aligning = $0?.id })) { a in

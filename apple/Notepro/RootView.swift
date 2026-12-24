@@ -83,7 +83,7 @@ struct RootView: View {
     private var splitView: some View {
         NavigationSplitView {
             VaultSidebar(selection: $selection)
-                .frame(minWidth: 200)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 600)
         } detail: {
             HSplitView {
                 Group {
@@ -109,7 +109,7 @@ struct RootView: View {
                 // Claude Code as a resizable side pane (drag the divider).
                 if showClaudePane {
                     ChatPane(vault: vault.rootURL, onClose: { showClaudePane = false })
-                        .frame(minWidth: 320, idealWidth: 460, maxWidth: 820)
+                        .sidePane("notesChat", min: 320, ideal: 460, max: 1000)
                         .onAppear {
                             ChatController.shared.context = { [weak vault, weak tabs] in
                                 (vault?.rootURL, tabs?.active)

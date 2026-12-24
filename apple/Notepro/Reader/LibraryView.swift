@@ -36,14 +36,14 @@ struct LibraryView: View {
 
     var body: some View {
         HSplitView {
-            sources.frame(minWidth: 160, idealWidth: 200, maxWidth: 260)
+            sources.sidePane("librarySources", min: 160, ideal: 220, max: 480)
             VStack(spacing: 0) {
                 header
                 Divider()
                 if current == .files { filesTable } else { papersTable }
             }
             .frame(minWidth: 420)
-            info.frame(minWidth: 220, idealWidth: 280, maxWidth: 360)
+            info.sidePane("libraryInfo", min: 220, ideal: 320, max: 640)
         }
         .onAppear { index.loadIfNeeded(); focusSearchSoon() }
         .onChange(of: ctrl.focusLibrarySearch) { _, _ in focusSearchSoon() }

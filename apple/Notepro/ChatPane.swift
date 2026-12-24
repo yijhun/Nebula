@@ -192,19 +192,24 @@ final class ChatController: NSObject, ObservableObject, WKScriptMessageHandler {
 
     // MARK: session
 
+    /// A session to send to. Its process starts (or restarts after an idle
+    /// shutdown, resuming the conversation) on the send itself.
     private func ensureSession() -> Bool {
-        if let s = session, s.isRunning { return true }
-        if session == nil, let rid = restoredSessionID, !rid.isEmpty {
-            restoredSessionID = nil
+        // A restored transcript (relaunch, account switch) continues its own
+        // conversation, unless this session has already been talked to.
+        if let rid = restoredSessionID, !rid.isEmpty, session?.hasStarted != true {
             return restart(resume: true, forcedResumeID: rid)
         }
-        return restart(resume: session?.sessionID != nil)
+        if session != nil { return true }
+        return restart(resume: false)
     }
 
     @discardableResult
     private func restart(resume: Bool, forcedResumeID: String? = nil) -> Bool {
         let old = session
-        let resumeID = forcedResumeID ?? (resume ? old?.sessionID : nil)
+        // A restored conversation not yet sent to counts as the one to resume.
+        let resumeID = forcedResumeID ?? (resume ? (old?.continuesID ?? restoredSessionID) : nil)
+        restoredSessionID = nil   // used now, or dropped by a fresh start
         old?.onExit = nil; old?.onLine = nil
         old?.stop()
         session = nil

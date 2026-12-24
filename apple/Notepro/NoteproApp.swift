@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// apps) come here rather than to SwiftUI, which would open an extra
     /// window for each one, or, launching the app, none at all.
     func applicationWillFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated { DividerGrab.install() }
         NSAppleEventManager.shared().setEventHandler(
             self, andSelector: #selector(handleURLEvent(_:reply:)),
             forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
@@ -76,6 +77,7 @@ enum NebulaMain {
         if CommandLine.arguments.contains("--save-selftest") { SaveSelfTest.run() }
         if CommandLine.arguments.contains("--library-selftest") { LibrarySelfTest.run() }
         if CommandLine.arguments.contains("--reader-selftest") { ReaderSelfTest.run() }
+        if CommandLine.arguments.contains("--perf-selftest") { MainActor.assumeIsolated { PerfSelfTest.run() } }
         if CommandLine.arguments.contains("--reader-snapshot") { MainActor.assumeIsolated { ReaderSnapshot.run() } }
         if CommandLine.arguments.contains("--zotero-import-report") { ZoteroImportReport.runCLI() }
         if CommandLine.arguments.contains("--library-import") { LibraryImporter.runCLI() }
@@ -268,6 +270,7 @@ struct NoteproApp: App {
                     NotificationCenter.default.post(name: .noteproOpenShortcuts, object: nil)
                 }
                 .keyboardShortcut("/", modifiers: .command)
+                Button(LZ("資源用量…")) { ResourcesPanel.show() }
             }
             CommandGroup(after: .textEditing) {
                 Button(LZ("在文件內尋找 Find")) { focusedEditor?.find() }

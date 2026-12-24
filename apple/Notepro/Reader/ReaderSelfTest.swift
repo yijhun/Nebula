@@ -1,6 +1,7 @@
 import Foundation
 import PDFKit
 import AppKit
+import SwiftUI
 import CoreText
 
 /// `Nebula --reader-selftest`: checks the reader's logic without a window —
@@ -406,12 +407,72 @@ enum ReaderSelfTest {
                 check(d["NebulaTargetBundleID"] as? String == "com.notepro.app" && d["LSUIElement"] as? Bool == true,
                       "the Nebula Papers icon opens this app and never sits in the Dock itself")
             }
+
+            print("Side panes")
+            MainActor.assumeIsolated { sidePanes(check) }
         } catch {
             print("  FAIL  \(error)")
             failures += 1
         }
         print(failures == 0 ? "\nReader self-test passed." : "\nReader self-test FAILED (\(failures)).")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    /// Drags a side pane's divider from 6 pt beside the line, in an
+    /// off-screen window with the app's own event handling.
+    @MainActor
+    private static func sidePanes(_ check: (Bool, String) -> Void) {
+        let suite = "nebula-reader-selftest-panes"
+        guard let d = UserDefaults(suiteName: suite) else { return check(false, "test settings") }
+        d.removePersistentDomain(forName: suite)
+        PaneWidthKeeper.defaults = d
+        defer { PaneWidthKeeper.defaults = .standard; d.removePersistentDomain(forName: suite) }
+        NSApplication.shared.setActivationPolicy(.accessory)
+        func pump(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+        func find(_ v: NSView) -> NSSplitView? { (v as? NSSplitView) ?? v.subviews.lazy.compactMap(find).first }
+        func open() -> (NSWindow, NSSplitView)? {
+            let w = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1000, height: 400),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+            w.isReleasedWhenClosed = false
+            w.contentView = NSHostingView(rootView: HSplitView {
+                Color.gray.sidePane("test", min: 160, ideal: 200, max: 480)
+                Color.white.frame(minWidth: 300, maxWidth: .infinity)
+            })
+            w.setFrameOrigin(CGPoint(x: -5000, y: -5000))
+            w.orderBack(nil)
+            pump(0.6)
+            return w.contentView.flatMap(find).map { (w, $0) }
+        }
+        guard let (w, s) = open() else { return check(false, "no split view") }
+        func width(_ s: NSSplitView) -> CGFloat { s.arrangedSubviews[0].frame.width }
+        check(abs(width(s) - 200) < 2, "a side pane opens at its own width, not its maximum (got \(width(s)))")
+        func event(_ t: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
+            NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: 200), modifierFlags: [],
+                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let x = width(s) + 6
+        check(DividerGrab.divider(near: NSPoint(x: x + 14, y: 200), in: w) == nil, "a press 20 pt away is left alone")
+        func drain() {
+            while let e = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
+        }
+        // Without a running app the first simulated drag can be lost to
+        // start-up events (on the divider itself too), so it may take a retry.
+        for _ in 0..<5 where width(s) == 200 {
+            drain()
+            for e in [event(.leftMouseDragged, x + 60), event(.leftMouseDragged, x + 100), event(.leftMouseUp, x + 100)] {
+                NSApp.postEvent(e, atStart: false)
+            }
+            w.sendEvent(DividerGrab.press(event(.leftMouseDown, x)))
+            pump(0.2)
+        }
+        drain()
+        check(abs(width(s) - 300) < 14, "a drag that starts 6 pt beside the divider resizes it (got \(width(s)))")
+        let after = width(s)
+        w.orderOut(nil)
+        guard let (w2, s2) = open() else { return check(false, "no split view") }
+        check(abs(width(s2) - after) < 2, "the width is remembered (got \(width(s2)))")
+        w2.orderOut(nil)
     }
 
     /// A 3-page US-letter PDF with a line of text on each page. Also saved as
