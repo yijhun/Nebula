@@ -835,8 +835,11 @@ The user keeps many tabs open. Nebula must stay light.
 **Perf self-test** (`Nebula --perf-selftest`, run by `build-app.sh` and CI):
 opens 30 papers in tabs and shows each one, twice round. It fails if more
 than 5 documents stay open, if a suspended tab's document is not freed (weak
-references must go nil), if 30 tabs cost more than 80 MB over 5 tabs, or if
-the process does not go idle (two 2 s windows under 5% of a core). Then it
+references must go nil), if 30 tabs cost more than 80 MB over 5 tabs (not
+checked on virtual machines such as GitHub's runners, which keep drawing
+caches in ordinary memory), if memory still grows after six more rounds over
+the same tabs (over 60 MB in the last three), or if the process does not go
+idle (two 2 s windows under 5% of a core). Then it
 drives a chat session against a stand-in CLI: no process until the first
 message, shut down after the idle timeout without telling the chat, and the
 next message resumes the same conversation (`--resume <id>`); a restored

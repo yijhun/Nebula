@@ -9,8 +9,9 @@ import CoreText
 /// - Reader: opens 30 papers in tabs and shows each in a PDF view, twice
 ///   round. At most `ReaderSession.liveDocuments` documents stay open; the
 ///   suspended tabs' documents are really freed (weak references go nil);
-///   memory with 30 tabs stays under a ceiling above memory with 5; and the
-///   process uses no CPU afterwards.
+///   memory with 30 tabs stays under a ceiling above memory with 5 (not
+///   checked on virtual machines) and levels off over further rounds; and
+///   the process uses no CPU afterwards.
 /// - Claude: a conversation starts no process until a message is sent, shuts
 ///   its process down after `AgentSession.idleTimeout` without a reply, and
 ///   resumes the same conversation on the next message. Uses a stand-in CLI.
@@ -23,6 +24,8 @@ enum PerfSelfTest {
 
     /// Budget. Memory is phys_footprint, as Activity Monitor shows it.
     static let maxGrowthMB = 80.0     // 30 tabs vs 5 tabs, synthetic papers (a ceiling only)
+    static let levelRounds = 6        // further rounds over the same tabs
+    static let maxLateGrowthMB = 60.0 // what the last 3 of them may add
     static let maxIdleCPU = 0.05      // fraction of one core, after the tabs settle
 
     static func run() -> Never {
@@ -141,8 +144,27 @@ enum PerfSelfTest {
         // (with every document kept open, growth here was +26 MB, not +10).
         // With real papers that cache grows by ~4 MB a paper and levels off
         // near 0.9 GB (measured 2026-12-10 at 60, 200 and 300 papers; §10).
+        // A virtual machine without a GPU (GitHub's runners) keeps those caches
+        // in ordinary memory and holds on to more of them (+194 MB there, about
+        // -20 to +10 MB on a Mac), so the ceiling is only checked on real hardware.
         if real == nil {
-            check(growth < maxGrowthMB, String(format: "%d tabs cost at most %.0f MB more than 5 (got %+.0f MB)", urls.count, maxGrowthMB, growth))
+            if isVirtualMachine {
+                print(String(format: "  virtual machine: ceiling not checked (30 tabs %+.0f MB over 5)", growth))
+            } else {
+                check(growth < maxGrowthMB, String(format: "%d tabs cost at most %.0f MB more than 5 (got %+.0f MB)", urls.count, maxGrowthMB, growth))
+            }
+            // Checked everywhere: go round the same tabs again and again, each
+            // time reopening every document. A cache levels off; a leak grows
+            // by the same amount every round (a kept page costs ~4 MB or more,
+            // so 30 tabs would add over 100 MB a round).
+            var rounds = [footprintMB()]
+            for _ in 0..<levelRounds {
+                for t in session.tabs { show(t.id) }
+                rounds.append(footprintMB())
+            }
+            let late = rounds[levelRounds] - rounds[levelRounds - 3]
+            print("  memory after each further round: " + rounds.map { String(format: "%.0f", $0) }.joined(separator: ", ") + " MB")
+            check(late < maxLateGrowthMB, String(format: "memory levels off (last 3 rounds added %+.0f MB, at most %.0f)", late, maxLateGrowthMB))
         }
 
         // Opening many papers leaves PDFKit some work to finish; then the
@@ -240,6 +262,13 @@ enum PerfSelfTest {
         print(failures == 0 ? "perf self-test: all passed" : "perf self-test: \(failures) failed")
         try? fm.removeItem(at: tmp)          // exit() skips defer
         exit(failures == 0 ? 0 : 1)
+    }
+
+    /// GitHub's macOS runners are virtual machines.
+    static var isVirtualMachine: Bool {
+        var v: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        return sysctlbyname("kern.hv_vmm_present", &v, &size, nil, 0) == 0 && v == 1
     }
 
     /// Memory the process is charged for (Activity Monitor's "Memory"), in MB.
