@@ -832,12 +832,54 @@ The user keeps many tabs open. Nebula must stay light.
 | Gallery | Thumbnails only for visible cells; capped memory cache; disk cache |
 | Hover cards | Debounced, results cached |
 
-**Perf self-test**, alongside the existing save self-test in CI: open 30
-papers in tabs, switch between them, then idle. Fail if idle CPU or memory
-goes over set thresholds.
+**Perf self-test** (`Nebula --perf-selftest`, run by `build-app.sh` and CI):
+opens 30 papers in tabs and shows each one, twice round. It fails if more
+than 5 documents stay open, if a suspended tab's document is not freed (weak
+references must go nil), if 30 tabs cost more than 80 MB over 5 tabs, or if
+the process does not go idle (two 2 s windows under 5% of a core). Then it
+drives a chat session against a stand-in CLI: no process until the first
+message, shut down after the idle timeout without telling the chat, and the
+next message resumes the same conversation (`--resume <id>`); a restored
+conversation resumes on its first message, and one the CLI no longer has
+fails once, then starts afresh instead of failing every send. Raising the
+document cap to 30 makes it fail. `--library <copy> [--tabs N]` runs the
+reader part on real papers (a copy, never the library in use).
 
-**Resources panel** (debug): live and suspended tabs, CLI processes, running
-background jobs.
+**Claude processes**: a chat starts its CLI on the first message, not when it
+opens or when its mode, model or account changes. A Claude process is shut
+down 10 minutes after its last reply (stdin closed; never mid-reply), and the
+next message starts one with `--resume`. There is no hard cap: each chat
+has at most one process (the notes chat, and one per reader window, which
+stops its process when the paper changes), and idle ones close, so usually
+none or one is running.
+
+**Resources panel**: Help ▸ Resources… shows paper tabs (open and
+suspended), running AI processes and memory, from the same counters as the
+self-test. Background jobs (figures, classification) are separate
+command-line runs, so they are not listed.
+
+**Measured 2026-12-10** (`Nebula --perf-selftest --library <copy> --tabs N`,
+48 GB Mac; memory is phys_footprint after every tab was shown twice):
+
+| Papers in tabs | Memory (5 tabs → N) | malloc / other / graphics | Documents freed | Idle CPU, 2 s windows |
+|---|---|---|---|---|
+| 30 | 494 → 555 MB | 126 / 244 / 159 MB | 25 of 25 | 3.0%, 0.2% |
+| 60 | 411 → 728 MB | 133 / 310 / 249 MB | 55 of 55 | 40.9%, 0.5%, 0.1% |
+| 120 | 403 → 794 MB | 123 / 385 / 256 MB | 115 of 115 | 10.8%, 0.6%, 0.3% |
+| 200 | 409 → 850 MB | 250 / 308 / 254 MB | 195 of 195 | 58.5%, 0.4%, 0.9% |
+| 300 | 407 → 679 MB | 95 / 372 / 178 MB | 295 of 295 | 0.1%, 0.9% |
+
+Every suspended tab's document is freed, and after one busy window (PDFKit
+finishing work for the pages just drawn) the process is idle. Memory grows
+with the number of different papers drawn, then levels off (and drops) below
+~0.9 GB. Little of it is malloc; the rest is outside it: PDFKit's and
+CoreGraphics' caches for drawn pages (decoded images, fonts, content
+streams) and IOSurfaces. In experiments during the measurement: opening
+documents without drawing them cost almost nothing (17 MB for 5); a plain
+`PDFDocument` instead of the reader's page class grew the same, so it is not
+the reader's page class or annotations; and a new `PDFView` per tab made it
+far worse (old views were not released), so the view is kept.
+`liveDocuments = 5` stays.
 
 ## 11. Phases
 
@@ -896,8 +938,9 @@ Still open:
   detector (§7.1)
 - Inserting a PDF as a vector image through Keynote AppleScript (§7.3). Needs
   a run against Keynote.
-- Whether a suspended tab's `PDFView` really frees memory, measured in the app
-  (§10)
+- ~~Whether a suspended tab's `PDFView` really frees memory~~: settled
+  2026-12-10 (§10). The documents are freed; what stays is the
+  frameworks' drawing caches, which levelled off below ~0.9 GB.
 - Codex's default model (`gpt-6.1-sol` in `~/.codex/config.toml`) is rejected
   for the user's ChatGPT account. Nebula's Codex chat needs a model the
   account accepts (§8).

@@ -439,14 +439,14 @@ struct FigureGalleryView: View {
 
     var body: some View {
         HSplitView {
-            filters.frame(minWidth: 180, idealWidth: 220, maxWidth: 300)
+            filters.sidePane("galleryFilters", min: 180, ideal: 220, max: 480)
             VStack(spacing: 0) {
                 header
                 Divider()
                 grid
             }
             .frame(minWidth: 420)
-            side.frame(minWidth: 260, idealWidth: 320, maxWidth: 460)
+            side.sidePane("gallerySide", min: 260, ideal: 340, max: 700)
         }
         .frame(minWidth: 960, minHeight: 600)
         .onAppear { gallery.loadIfNeeded(); searchFocused = true }

@@ -25,11 +25,10 @@ struct ReaderWindowView: View {
                 ReaderToolbar(ctrl: ctrl)
                 Divider()
             }
-            HStack(spacing: 0) {
+            HSplitView {
             if openListPinned {
                 OpenPapersList(session: session, ctrl: ctrl, docked: true)
-                    .frame(width: 230)
-                Divider()
+                    .sidePane("openPapers", min: 180, ideal: 230, max: 480)
             }
             ZStack {
                 // The paper stays attached under the library tab, so going
@@ -45,6 +44,7 @@ struct ReaderWindowView: View {
                     LibraryView(index: session.library, session: session, ctrl: ctrl)
                 }
             }
+            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(minWidth: 760, minHeight: 560)
@@ -58,7 +58,7 @@ struct ReaderWindowView: View {
         HSplitView {
             if ctrl.showSidebar {
                 ReaderSidebar(ctrl: ctrl)
-                    .frame(minWidth: 200, idealWidth: 260, maxWidth: 420)
+                    .sidePane("readerSidebar", min: 200, ideal: 260, max: 600)
             }
             // The first view keeps its identity when the split opens, so the
             // place in the paper is not lost; the second shares annotations.
@@ -77,7 +77,7 @@ struct ReaderWindowView: View {
                             .padding().frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-                .frame(minWidth: 280, idealWidth: 360, maxWidth: 560)
+                .sidePane("readerChat", min: 280, ideal: 360, max: 900)
             }
         }
     }

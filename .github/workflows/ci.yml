@@ -133,3 +133,10 @@ jobs:
       - name: Reader self-test
         timeout-minutes: 5
         run: apple/build/Build/Products/Release/Nebula.app/Contents/MacOS/Nebula --reader-selftest
+
+      # PAPER-LIBRARY.md §10: 30 tabs keep at most 5 documents open and free
+      # the rest, memory and idle CPU stay in budget, and a chat's Claude
+      # process starts on the first message and stops when idle.
+      - name: Perf self-test
+        timeout-minutes: 5
+        run: apple/build/Build/Products/Release/Nebula.app/Contents/MacOS/Nebula --perf-selftest
